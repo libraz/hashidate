@@ -2186,6 +2186,37 @@ fn fails_restoration_under_a_locked_infeasible_box_and_resets_the_output() {
 }
 
 #[test]
+fn clears_a_surface_whose_normal_gains_a_sixth_of_each_step() {
+    let mut h = Fixture::base();
+    let start = [0.05, 0.54, 0.08, 0.62, 0.02, 0.04, 0.0];
+    let request = h.request_at(&start);
+    let from = h.hand_proxy(&start);
+    let axis = unit(sub(
+        from,
+        h.hand_proxy(&[0.52, 0.84, 0.26, 0.94, 0.2, 0.16, -0.06]),
+    ));
+    let mut side = axis;
+    side.cross(&UP);
+    // The reported normal leans 81 degrees off the plane's own, as a corner of the box does.
+    let mut normal = neg(axis);
+    normal.multiply_scalar(0.16);
+    normal.add_scaled_vector(&unit(side), (1.0f64 - 0.16 * 0.16).sqrt());
+    let offset = from.dot(&axis) - 1e-4;
+    let mut e = row_env(0, HAND_PROXY, move |p| (offset - p.dot(&axis), normal));
+    let mut out = h.out(1);
+    assert!(h.solver.restore_endpoint(
+        &request,
+        &start,
+        &h.context,
+        &full_bounds(),
+        &mut e,
+        &mut out
+    ));
+    assert!(out.max_violation <= 64.0 * f64::EPSILON);
+    assert!(out.clearances[0].distance >= -1e-12);
+}
+
+#[test]
 fn returns_an_already_feasible_endpoint_unchanged() {
     let mut h = Fixture::base();
     let start = [0.02, 0.28, 0.05, 0.46, 0.02, 0.04, -0.03];

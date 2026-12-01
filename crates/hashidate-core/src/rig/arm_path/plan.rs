@@ -29,6 +29,11 @@ pub(super) const MAX_ENVIRONMENT_BATCHES: usize = 96;
 /// Metres outside the surface a restore aims for. The face field's normal is not
 /// its distance gradient, so aiming at exactly zero only approaches the surface.
 pub(super) const RESTORE_MARGIN: f64 = 1e-6;
+/// How far past clear a restore step aims once the one before fell short, as a multiple of
+/// what that shortfall asks for, and the most depths it may aim past the surface. From a
+/// corner of the joint box a step gained 16% of its aim, and six of them left a hold frozen.
+pub(super) const RESTORE_OVERSHOOT: f64 = 1.5;
+pub(super) const RESTORE_REACH_LIMIT: f64 = 64.0;
 // cbrt(Number.EPSILON) and EPSILON^(2/3), as the bits V8 and the core agree on.
 pub(super) const DIFFERENCE_SCALE: f64 = CBRT_EPSILON;
 pub(super) const LEXICAL_EPSILON: f64 = EPSILON_2_3;

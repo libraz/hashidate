@@ -12,5 +12,22 @@
    "name": "stream",
    "len": 25468
   }
- ]
+ ],
+ "expectations": {
+  "schemaVersion": 1,
+  "generator": "yarn tsx tools/rust-core/record-battery-expectations.ts --write",
+  "nativeOutput": {
+   "runtime": "native-rust",
+   "gitHead": "b7b9d4e2d6191aa3cec95a081f4e2c81ab06b324",
+   "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+   "sourceSnapshotSha256": "036e007eac00df1d80f8091c0d973692d7c21c5f7ae0ce328862d0cf98914528",
+   "corpusBinarySha256": "20a7872cb607a8c616d51126b20b12e4df107fcd3ceda6529da844774995429c",
+   "deterministicRuns": 2
+  },
+  "originalInputs": {
+   "marker": "preserved; caller inputs embedded in out.stream remain in unpatched bytes",
+   "method": "SHA-256 of the full corpus binary with patched expectation values zeroed",
+   "preservedBytesSha256": "95fb7748c0a9f30a22f263102ace78b481a29c2c1141bf26a3f9668d23475642"
+  }
+ }
 }

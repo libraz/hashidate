@@ -23,9 +23,10 @@ use super::plan::{
     ArmPathRequest, ArmPathStatus, ClearanceKey, DEVIATION_COMFORT_MARGIN,
     DEVIATION_COMFORT_WEIGHT, DIFFERENCE_SCALE, DIRECTION_COMPONENTS, DOFS, FULL_TURN, LANDMARKS,
     LEXICAL_EPSILON, MAX_ENVIRONMENT_BATCHES, MAX_ITERATIONS, MAX_LINE_SEARCHES, MAX_SWEEP_DEPTH,
-    PathState, RESTORE_MARGIN, ResolvedBounds, SETTLED_ORIENTATION, SETTLED_POSITION_FRACTION,
-    STATIONARY_FRACTION, clone_rows, configuration_from_q, copy_forward, create_bounds, dot_row,
-    finite_spec, finite_vector, halvings, make_state, proxy_points, valid_context, valid_forward,
+    PathState, RESTORE_MARGIN, RESTORE_OVERSHOOT, RESTORE_REACH_LIMIT, ResolvedBounds,
+    SETTLED_ORIENTATION, SETTLED_POSITION_FRACTION, STATIONARY_FRACTION, clone_rows,
+    configuration_from_q, copy_forward, create_bounds, dot_row, finite_spec, finite_vector,
+    halvings, make_state, proxy_points, valid_context, valid_forward,
 };
 use crate::anatomy::joints::{HAND_CONTACT, TORSO_ARM_START, TORSO_SAMPLES};
 use crate::anatomy::strain::elevation_ceiling;
@@ -908,9 +909,10 @@ impl ArmStepSolver {
             self.trace.push_clears += 1;
         }
         let mut used = 0;
+        let mut reach = 0.0;
         for iteration in 0..MAX_ITERATIONS {
             used = iteration + 1;
-            if !self.linearize_penetration(CURRENT, context, bounds) {
+            if !self.linearize_penetration(CURRENT, context, bounds, reach) {
                 break;
             }
             let mut qp_attempts = 0;
@@ -967,6 +969,15 @@ impl ArmStepSolver {
                         continue;
                     }
 
+                    // A step that gained only a share of its aim aims that much further next.
+                    let before = self.states[CURRENT].max_violation;
+                    let aimed = before + js_max(RESTORE_MARGIN, before * reach);
+                    let share = (before - self.states[CANDIDATE].max_violation) / aimed;
+                    reach = if share > 0.0 && share < 1.0 {
+                        js_min(RESTORE_REACH_LIMIT, RESTORE_OVERSHOOT * (1.0 / share - 1.0))
+                    } else {
+                        0.0
+                    };
                     self.copy_state(CANDIDATE, CURRENT);
                     accepted = true;
                     if self.states[CURRENT].max_violation <= self.roundoff_tolerance {
@@ -1580,6 +1591,7 @@ impl ArmStepSolver {
         state: usize,
         context: &ArmForwardContext,
         bounds: &ResolvedBounds,
+        reach: f64,
     ) -> bool {
         self.point_jacobian.fill(0.0);
         let q = self.states[state].q;
@@ -1627,7 +1639,8 @@ impl ArmStepSolver {
                 return false;
             };
             let row_offset = point_index * DIRECTION_COMPONENTS * DOFS;
-            let residual = (clearance.distance - RESTORE_MARGIN) / self.span;
+            let margin = js_max(RESTORE_MARGIN, -clearance.distance * reach);
+            let residual = (clearance.distance - margin) / self.span;
             let n = &clearance.normal;
             let pj = &self.point_jacobian;
             for i in 0..DOFS {
