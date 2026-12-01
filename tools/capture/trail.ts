@@ -27,11 +27,16 @@ const SETTLE_LIMIT_POLLS = 150;
 const FRAME = { width: 1280, height: 720 };
 const PLOT_HEIGHT = 220;
 
-const SLOTS = ['hand.R', 'hand.L', 'lowerArm.R', 'lowerArm.L', 'head'] as const;
+const PLOTTED = ['hand.R', 'hand.L', 'lowerArm.R', 'lowerArm.L', 'head'] as const;
+/** The hips are read as the body the other joints ride on, and are not drawn. */
+const SLOTS = [...PLOTTED, 'hips'] as const;
+type Plotted = (typeof PLOTTED)[number];
 type Slot = (typeof SLOTS)[number];
+/** A change of speed inside one frame that counts as a step, in metres a second. */
+const STEP_SPEED = 0.4;
 
 interface Series {
-  slot: Slot;
+  slot: Plotted;
   label: string;
   colour: string;
   dashed: boolean;
@@ -73,7 +78,12 @@ export interface Trail {
   /** Offset of the frame the image is drawn over. */
   baseOffsetMs: number;
   /** Fastest step of each joint, in metres a second. */
-  peakSpeed: Record<Slot, number>;
+  peakSpeed: Record<Plotted, number>;
+  /**
+   * Frames in which each joint's speed changed by more than `STEP_SPEED`, measured from the
+   * hips: a hop carries the arms without counting, an arm that jumps on its own does.
+   */
+  steps: Record<Plotted, number>;
   frames: Frame[];
 }
 
@@ -251,11 +261,27 @@ export async function settleTrail(page: Page): Promise<void> {
   }
 }
 
-/** Metres a second over the step that ended on each frame; the first frame has none. */
-function speeds(frames: readonly Frame[], slot: Slot): number[] {
-  return frames.map((frame, i) =>
-    i === 0 ? 0 : distance(frame[slot].world, frames[i - 1][slot].world) / (STEP_MS / 1000),
+/** Metres a second over the step that ended on each point; the first has none. */
+function speedsAlong(points: readonly (readonly number[])[]): number[] {
+  return points.map((point, i) =>
+    i === 0 ? 0 : distance(point, points[i - 1]) / (STEP_MS / 1000),
   );
+}
+
+function speeds(frames: readonly Frame[], slot: Slot): number[] {
+  return speedsAlong(frames.map((frame) => frame[slot].world));
+}
+
+/** Frames in which `slot`'s speed, measured from the hips, changed by more than `STEP_SPEED`. */
+function steps(frames: readonly Frame[], slot: Plotted): number {
+  const speed = speedsAlong(
+    frames.map((frame) => frame[slot].world.map((v, k) => v - frame.hips.world[k])),
+  );
+  let count = 0;
+  for (let i = 2; i < speed.length; i++) {
+    if (Math.abs(speed[i] - speed[i - 1]) > STEP_SPEED) count++;
+  }
+  return count;
 }
 
 /**
@@ -322,8 +348,12 @@ export async function captureTrail(
     stepMs: STEP_MS,
     baseOffsetMs,
     peakSpeed: Object.fromEntries(
-      SLOTS.map((slot) => [slot, Number(Math.max(...speeds(frames, slot)).toFixed(3))]),
-    ) as Record<Slot, number>,
+      PLOTTED.map((slot) => [slot, Number(Math.max(...speeds(frames, slot)).toFixed(3))]),
+    ) as Record<Plotted, number>,
+    steps: Object.fromEntries(PLOTTED.map((slot) => [slot, steps(frames, slot)])) as Record<
+      Plotted,
+      number
+    >,
     frames,
   };
 }
