@@ -174,6 +174,8 @@ pub struct ArmRoute {
     has_goal_prev: bool,
     projected: bool,
     solved: bool,
+    // The last goal was a box step toward raw rather than the chain's own.
+    homing: bool,
     stopping: bool,
     tail_t: f64,
     configuration: ArmConfiguration,
@@ -184,7 +186,7 @@ pub struct ArmRoute {
     lead_floor: f64,
     /// How often `track` took each way to its goal, in [`TrackBranch`] order.
     #[cfg(test)]
-    pub branches: [usize; 6],
+    pub branches: [usize; 7],
 }
 
 /// The ways `track` finds a goal, for the tests that check a run reached each one.
@@ -197,6 +199,7 @@ pub enum TrackBranch {
     BlockedStep,
     BlockedRestore,
     Reseed,
+    Homing,
 }
 
 impl ArmRoute {
@@ -222,6 +225,7 @@ impl ArmRoute {
             has_goal_prev: false,
             projected: false,
             solved: false,
+            homing: false,
             stopping: false,
             tail_t: 0.0,
             configuration: ArmConfiguration::default(),
@@ -230,7 +234,7 @@ impl ArmRoute {
             goal_forward: ArmForwardResult::default(),
             lead_floor,
             #[cfg(test)]
-            branches: [0; 6],
+            branches: [0; 7],
         }
     }
 
@@ -269,6 +273,7 @@ impl ArmRoute {
         self.has_goal_prev = false;
         self.projected = false;
         self.solved = false;
+        self.homing = false;
         self.stopping = false;
         self.tail_t = 0.0;
     }
@@ -317,7 +322,12 @@ impl ArmRoute {
             in_box = raw[i] >= bounds.lower[i] && raw[i] <= bounds.upper[i];
             i += 1;
         }
-        let mut use_raw = status != ArmPathStatus::Progress && in_box;
+        // A chain walked off a stop toward raw keeps walking. Its next plan step
+        // descends back to the stop, and the two alternated for as long as the
+        // request stood: a held stretch swung its hand at 3 m/s every fourth frame.
+        let homing = self.homing && in_box;
+        self.homing = false;
+        let mut use_raw = (status != ArmPathStatus::Progress || homing) && in_box;
         if use_raw {
             forward_arm(
                 configuration_from_q(&self.goal_q, &mut self.configuration),
@@ -353,6 +363,15 @@ impl ArmRoute {
             #[cfg(test)]
             branch(self, TrackBranch::Raw);
             self.goal_q = *raw;
+        } else if homing && status == ArmPathStatus::Progress {
+            let stepped = self.step_toward_raw(driver, anat, context, raw, curls, spread, dt);
+            batches += driver.bridge_output.environment_batches;
+            #[cfg(test)]
+            if stepped {
+                branch(self, TrackBranch::Homing);
+            }
+            self.homing = stepped;
+            self.goal_q = if stepped { self.step } else { planned_q };
         } else if status == ArmPathStatus::Stationary {
             // A chain stopped at a minimum of the box short of the request can be a
             // local one; an admissible raw is still reached one box step at a time.
@@ -365,6 +384,7 @@ impl ArmRoute {
             if stepped {
                 branch(self, TrackBranch::StationaryStep);
             }
+            self.homing = stepped;
             self.goal_q = if stepped { self.step } else { planned_q };
         } else if status != ArmPathStatus::Blocked {
             #[cfg(test)]
@@ -382,6 +402,7 @@ impl ArmRoute {
             if stepped {
                 #[cfg(test)]
                 branch(self, TrackBranch::BlockedStep);
+                self.homing = true;
                 self.goal_q = self.step;
             } else if driver.restore_endpoint_from(anat, &goal, context, dt, true) {
                 #[cfg(test)]
@@ -1172,6 +1193,47 @@ mod tests {
                 "{status:?}"
             );
         }
+    }
+
+    #[test]
+    fn keeps_walking_to_raw_when_the_plan_would_return_to_the_stop() {
+        let mut s = Scene::new();
+        let from = pinned(&mut s);
+        let rest = [0.436, 0.336, -0.841, 0.177, 0.512, 0.049, -0.001];
+        // The chain rests on the stops and descends back to them from anywhere else.
+        s.driver().0.plan_hook = Some(Box::new(
+            move |_, start: &[f64; DOFS], out: &mut ArmPathPlanOutput| {
+                if bits(start) == bits(&rest) {
+                    out.status = ArmPathStatus::Settled;
+                    out.q = rest;
+                    return;
+                }
+                let at_stop = bits(start) == bits(&from);
+                out.status = if at_stop {
+                    ArmPathStatus::Stationary
+                } else {
+                    ArmPathStatus::Progress
+                };
+                out.q = from;
+            },
+        ));
+        let mut route = ArmRoute::new(TAIL);
+        route.reset(&from);
+        let dt = 1.0 / 60.0;
+        let context = s.context;
+        let widest = (0..DOFS).fold(0.0, |w, i| js_max(w, (rest[i] - from[i]).abs()));
+        let frames = (widest / (LIMIT_SLEW * dt)).ceil() as usize;
+        for _ in 0..=frames {
+            s.request_at(&rest);
+            let q = route.q_acc;
+            s.driver().0.accept(&q, &context, &NO_FINGERS, &NO_FINGERS);
+            s.track(&mut route, &rest, dt);
+            let command = s.command(&route);
+            route.accept(&command, dt);
+        }
+        assert_eq!(bits(&route.goal_q), bits(&rest));
+        assert_eq!(route.branches[TrackBranch::StationaryStep as usize], 1);
+        assert!(route.branches[TrackBranch::Homing as usize] > 0);
     }
 
     #[test]

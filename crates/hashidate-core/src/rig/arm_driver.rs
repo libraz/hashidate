@@ -759,8 +759,12 @@ impl ArmDriver {
                         if advance_roll {
                             self.roll_held = roll;
                         }
+                        // The twist takes the share the palm hold has released. Applied only
+                        // once the hold was gone it arrived whole: armCross's half radian of
+                        // forearm roll landed in one frame, 0.8 s in, as an elbow swing.
+                        let angle = roll * palm_weight + twist * (1.0 - palm_weight);
                         let mut palm = neutral_palm;
-                        palm.apply_axis_angle(&hand, roll * palm_weight).normalize();
+                        palm.apply_axis_angle(&hand, angle).normalize();
                         requested_palm = Some(palm);
                     }
                 }
