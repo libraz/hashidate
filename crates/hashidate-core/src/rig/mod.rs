@@ -3317,29 +3317,31 @@ pub(crate) mod testkit {
         [u, l, h, n]
     }
 
-    /// One changed expected hash at a call's output field.
+    /// One changed expected value at a call's output field.
     #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct ExpectedHashChange {
+    pub struct ExpectedChange {
         pub corpus: String,
         pub stream_offset: usize,
         pub record: String,
         pub field: String,
-        pub before: [u64; 2],
-        pub after: [u64; 2],
+        pub before: Vec<u64>,
+        pub after: Vec<u64>,
     }
 
-    impl ExpectedHashChange {
+    impl ExpectedChange {
         pub fn json_line(&self) -> String {
-            let bits =
-                |values: [u64; 2]| format!("[\"{:016x}\",\"{:016x}\"]", values[0], values[1]);
+            let bits = |values: &[u64]| {
+                let items: Vec<String> = values.iter().map(|v| format!("\"{v:016x}\"")).collect();
+                format!("[{}]", items.join(","))
+            };
             format!(
                 "{{\"type\":\"change\",\"corpus\":\"{}\",\"streamOffset\":{},\"record\":\"{}\",\"field\":\"{}\",\"before\":{},\"after\":{}}}",
                 json_escape(&self.corpus),
                 self.stream_offset,
                 json_escape(&self.record),
                 json_escape(&self.field),
-                bits(self.before),
-                bits(self.after),
+                bits(&self.before),
+                bits(&self.after),
             )
         }
     }
@@ -3365,7 +3367,9 @@ pub(crate) mod testkit {
         values: &'a [f64],
         at: usize,
         pub what: String,
-        recording: Option<(String, Vec<ExpectedHashChange>)>,
+        recording: Option<(String, Vec<ExpectedChange>)>,
+        // A recording that takes any changed field, not only a hash pair.
+        any_field: bool,
     }
 
     impl<'a> Stream<'a> {
@@ -3375,6 +3379,7 @@ pub(crate) mod testkit {
                 at: 0,
                 what: String::new(),
                 recording: None,
+                any_field: false,
             }
         }
 
@@ -3385,10 +3390,19 @@ pub(crate) mod testkit {
                 at: 0,
                 what: String::new(),
                 recording: Some((corpus.to_owned(), Vec::new())),
+                any_field: false,
             }
         }
 
-        pub fn into_recorded_changes(self) -> Vec<ExpectedHashChange> {
+        /// Record every changed expectation: for a battery whose fields are plain values.
+        pub fn recording_values(values: &'a [f64], corpus: &str) -> Stream<'a> {
+            Stream {
+                any_field: true,
+                ..Stream::recording(values, corpus)
+            }
+        }
+
+        pub fn into_recorded_changes(self) -> Vec<ExpectedChange> {
             self.recording.expect("a recording stream").1
         }
 
@@ -3455,30 +3469,32 @@ pub(crate) mod testkit {
             let g: Vec<u64> = got.iter().map(|v| v.to_bits()).collect();
             let w: Vec<u64> = want.iter().map(|v| v.to_bits()).collect();
             if let Some((corpus, changes)) = &mut self.recording {
-                assert!(
-                    matches!(name, "output" | "state" | "tree" | "armSolverOff"),
-                    "{}: recorder cannot patch field {name}",
-                    self.what
-                );
-                assert_eq!(g.len(), 2, "{}: {name} is not a hash pair", self.what);
-                let valid_half = |value: f64| {
-                    value.is_finite()
-                        && value.fract() == 0.0
-                        && (0.0..=f64::from(u32::MAX)).contains(&value)
-                };
-                assert!(
-                    want.iter().chain(got).all(|&value| valid_half(value)),
-                    "{}: {name} contains a non-u32 hash half: before={want:?} after={got:?}",
-                    self.what
-                );
+                if !self.any_field {
+                    assert!(
+                        matches!(name, "output" | "state" | "tree" | "armSolverOff"),
+                        "{}: recorder cannot patch field {name}",
+                        self.what
+                    );
+                    assert_eq!(g.len(), 2, "{}: {name} is not a hash pair", self.what);
+                    let valid_half = |value: f64| {
+                        value.is_finite()
+                            && value.fract() == 0.0
+                            && (0.0..=f64::from(u32::MAX)).contains(&value)
+                    };
+                    assert!(
+                        want.iter().chain(got).all(|&value| valid_half(value)),
+                        "{}: {name} contains a non-u32 hash half: before={want:?} after={got:?}",
+                        self.what
+                    );
+                }
                 if g != w {
-                    changes.push(ExpectedHashChange {
+                    changes.push(ExpectedChange {
                         corpus: corpus.clone(),
                         stream_offset: offset,
                         record: self.what.clone(),
                         field: name.to_owned(),
-                        before: [w[0], w[1]],
-                        after: [g[0], g[1]],
+                        before: w,
+                        after: g,
                     });
                 }
             } else {
@@ -6497,7 +6513,7 @@ pub(crate) mod tests {
             pub seen: std::collections::BTreeMap<String, usize>,
             pub fixtures: usize,
             pub files: usize,
-            pub changes: Vec<crate::rig::testkit::ExpectedHashChange>,
+            pub changes: Vec<crate::rig::testkit::ExpectedChange>,
         }
 
         /// Replay the call battery `name`, handing the motion tags to `extra`. Returns how often

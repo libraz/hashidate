@@ -974,7 +974,8 @@ mod tests {
 
 /// `tests/corpora/rig-d-battery-{a,b,c}`: the TS arm drivers, routes, twist helpers and chain on
 /// the base avatar through a fixed run of their calls, replayed record by record on the port.
-/// The recording is a fixed golden.
+/// The recorded inputs are fixed; expectations a deliberate change moves are re-recorded through
+/// `tools/rust-core/record-battery-expectations.ts`.
 #[cfg(test)]
 mod battery {
     use super::*;
@@ -987,9 +988,9 @@ mod battery {
     };
     use crate::rig::arm_route::ArmRoute;
     use crate::rig::testkit::{
-        ChainPort, Driven, Stream, configuration_of, configuration_values, context_values,
-        definition_values, forward_context, forward_values, graph_hash, halves, hash_halves, q4,
-        v3,
+        ChainPort, Driven, ExpectedChange, Stream, configuration_of, configuration_values,
+        context_values, definition_values, forward_context, forward_values, graph_hash, halves,
+        hash_halves, q4, v3,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -1189,6 +1190,26 @@ mod battery {
 
     #[test]
     fn replays_the_ts_arm_driver_route_twists_and_chain_bit_for_bit() {
+        replay_battery(false);
+    }
+
+    #[test]
+    #[ignore = "run through tools/rust-core/record-battery-expectations.ts"]
+    fn record_current_rig_d_battery_expectations() {
+        let changes = replay_battery(true);
+        for change in &changes {
+            println!("HASHIDATE_EXPECTATIONS {}", change.json_line());
+        }
+        println!(
+            "HASHIDATE_EXPECTATIONS {{\"type\":\"end\",\"battery\":\"rig-d-battery\",\"files\":{},\"fixtures\":1,\"changes\":{}}}",
+            FILES.len(),
+            changes.len(),
+        );
+    }
+
+    /// Replay the battery; `recording` collects changed expectations instead of failing on them.
+    fn replay_battery(recording: bool) -> Vec<ExpectedChange> {
+        let mut changes = Vec::new();
         let corpora: Vec<Corpus> = FILES.iter().map(|f| Corpus::load(f)).collect();
         let mut h = Driven::new();
         let mut contexts: [Option<ArmForwardContext>; 2] = [None, None];
@@ -1230,7 +1251,11 @@ mod battery {
         let mut n = 0;
         for (file, corpus) in FILES.iter().zip(&corpora) {
             let case = corpus.case(0);
-            let mut s = Stream::new(case.output("stream"));
+            let mut s = if recording {
+                Stream::recording_values(case.output("stream"), file)
+            } else {
+                Stream::new(case.output("stream"))
+            };
             let mut records = 0;
             while !s.done() {
                 let tag = s.index();
@@ -1549,6 +1574,9 @@ mod battery {
                 case.scalar("records", false),
                 "{file}: records"
             );
+            if recording {
+                changes.extend(s.into_recorded_changes());
+            }
         }
         let branches: Vec<usize> = (0..6)
             .map(|b| routes.iter().map(|r| r.branches[b]).sum())
@@ -1559,5 +1587,6 @@ mod battery {
         assert!(seen.iter().all(|&k| k > 0), "{seen:?}");
         assert!(statuses.iter().all(|&k| k > 0), "{statuses:?}");
         assert!(branches.iter().all(|&k| k > 0), "{branches:?}");
+        changes
     }
 }

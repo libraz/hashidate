@@ -13,10 +13,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Re-record native hash pairs for the Rust rig and motion batteries.
+ * Re-record native expectations for the Rust rig, arm-driver and motion batteries.
  * Usage: `tsx tools/rust-core/record-battery-expectations.ts --check|--write [--report FILE]`.
  * Both native runs must agree, and source plus corpus snapshots must stay fixed during replay.
- * Original TypeScript inputs are immutable; `--write` patches only affected expected hash pairs.
+ * Original TypeScript inputs are immutable; `--write` patches only affected expected values:
+ * hash pairs in the rig and motion batteries, any output field in the arm-driver battery.
  * Keep the `--write` audit report: run the follow-up `--check` without `--report` or to another file.
  */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -28,7 +29,11 @@ const HASH_FIELDS = new Set(['output', 'state', 'tree', 'armSolverOff']);
 const EXPECTED_BATTERIES = {
   'rig-battery': { files: 8, fixtures: 4 },
   'motion-battery': { files: 13, fixtures: 6 },
+  'rig-d-battery': { files: 3, fixtures: 1 },
 } as const;
+const CORPUS_NAME = /^(rig|rig-d|motion)-battery-[a-z]$/u;
+/** Batteries whose expectations are plain values, so any output field may be patched. */
+const VALUE_BATTERIES: ReadonlySet<string> = new Set(['rig-d-battery']);
 
 type Battery = keyof typeof EXPECTED_BATTERIES;
 type ChangeEvent = {
@@ -37,8 +42,8 @@ type ChangeEvent = {
   streamOffset: number;
   record: string;
   field: string;
-  before: [string, string];
-  after: [string, string];
+  before: string[];
+  after: string[];
 };
 type EndEvent = {
   type: 'end';
@@ -69,8 +74,8 @@ type PlannedPatch = {
   corpus: string;
   streamOffset: number;
   byteOffset: number;
-  before: [string, string];
-  after: [string, string];
+  before: string[];
+  after: string[];
   record: string;
   field: string;
 };
@@ -83,6 +88,10 @@ type SourceProvenance = {
 
 function die(message: string): never {
   throw new Error(message);
+}
+
+function batteryOf(corpus: string): Battery {
+  return corpus.slice(0, corpus.lastIndexOf('-')) as Battery;
 }
 
 function parseArgs(args: string[]): { mode: 'check' | 'write'; report?: string } {
@@ -175,7 +184,8 @@ function validateEvent(value: unknown): Event {
   if (!isRecord(value) || typeof value.type !== 'string') die('recorder emitted a malformed event');
   if (value.type === 'end') {
     if (
-      (value.battery !== 'rig-battery' && value.battery !== 'motion-battery') ||
+      typeof value.battery !== 'string' ||
+      !Object.hasOwn(EXPECTED_BATTERIES, value.battery) ||
       !Number.isSafeInteger(value.files) ||
       !Number.isSafeInteger(value.fixtures) ||
       !Number.isSafeInteger(value.changes)
@@ -185,29 +195,35 @@ function validateEvent(value: unknown): Event {
     return value as EndEvent;
   }
   if (value.type !== 'change') die(`recorder emitted unsupported event type ${value.type}`);
-  const pair = (field: unknown): field is [string, string] =>
+  const bits = (field: unknown): field is string[] =>
     Array.isArray(field) &&
-    field.length === 2 &&
+    field.length > 0 &&
     field.every((item) => typeof item === 'string' && /^[0-9a-f]{16}$/u.test(item));
   if (
     typeof value.corpus !== 'string' ||
-    !/^(rig|motion)-battery-[a-z]$/u.test(value.corpus) ||
+    !CORPUS_NAME.test(value.corpus) ||
     !Number.isSafeInteger(value.streamOffset) ||
     Number(value.streamOffset) < 0 ||
     typeof value.record !== 'string' ||
     value.record.length === 0 ||
     typeof value.field !== 'string' ||
-    !HASH_FIELDS.has(value.field) ||
-    !pair(value.before) ||
-    !pair(value.after)
+    value.field.length === 0 ||
+    !bits(value.before) ||
+    !bits(value.after) ||
+    value.before.length !== value.after.length
   ) {
-    die('recorder emitted an invalid hash change event');
+    die('recorder emitted an invalid change event');
   }
-  const before = value.before as [string, string];
-  const after = value.after as [string, string];
-  for (const half of [...before, ...after]) validateHashHalf(half);
+  const before = value.before;
+  const after = value.after;
+  if (!VALUE_BATTERIES.has(batteryOf(value.corpus))) {
+    if (!HASH_FIELDS.has(value.field) || before.length !== 2) {
+      die(`${value.corpus} ${value.record}: ${value.field} is not a patchable hash pair`);
+    }
+    for (const half of [...before, ...after]) validateHashHalf(half);
+  }
   if (before.every((half, i) => half === after[i])) {
-    die(`${value.corpus} ${value.record} reported an unchanged hash pair`);
+    die(`${value.corpus} ${value.record} reported an unchanged expectation`);
   }
   return { ...value, before, after } as ChangeEvent;
 }
@@ -230,7 +246,7 @@ function validateRun(events: Event[]): void {
       ends.set(event.battery, event);
       continue;
     }
-    const battery = event.corpus.startsWith('rig-') ? 'rig-battery' : 'motion-battery';
+    const battery = batteryOf(event.corpus);
     changeCounts.set(battery, (changeCounts.get(battery) ?? 0) + 1);
   }
   for (const [battery, expected] of Object.entries(EXPECTED_BATTERIES) as [
@@ -309,8 +325,9 @@ function checkedLength(field: { name: string; len: number }, corpus: string): nu
 
 function loadCorpora(): Map<string, CorpusFile> {
   const names = readdirSync(CORPORA)
-    .filter((name) => /^(rig|motion)-battery-[a-z]\.json$/u.test(name))
-    .map((name) => name.slice(0, -'.json'.length));
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => name.slice(0, -'.json'.length))
+    .filter((name) => CORPUS_NAME.test(name));
   const expectedNames = Object.entries(EXPECTED_BATTERIES).flatMap(([prefix, expected]) =>
     Array.from(
       { length: expected.files },
@@ -344,18 +361,19 @@ function planPatches(events: Event[], corpora: Map<string, CorpusFile>): Planned
     if (event.type !== 'change') continue;
     const corpus = corpora.get(event.corpus);
     if (!corpus) die(`${event.corpus}: recorder named a corpus outside the approved batteries`);
-    if (event.streamOffset + 2 > corpus.streamLength) {
-      die(`${event.corpus} ${event.record}: hash pair exceeds stream bounds`);
+    const width = event.before.length;
+    if (event.streamOffset + width > corpus.streamLength) {
+      die(`${event.corpus} ${event.record}: expectation exceeds stream bounds`);
     }
     const byteOffset = (corpus.streamFileOffset + event.streamOffset) * 8;
     if (!Number.isSafeInteger(byteOffset)) die(`${event.corpus}: byte offset exceeds safe range`);
-    const interval: [number, number] = [byteOffset, byteOffset + 16];
+    const interval: [number, number] = [byteOffset, byteOffset + width * 8];
     const prior = intervals.get(event.corpus) ?? [];
     if (prior.some(([start, end]) => interval[0] < end && start < interval[1])) {
-      die(`${event.corpus}: overlapping recorded hash patches at byte ${byteOffset}`);
+      die(`${event.corpus}: overlapping recorded patches at byte ${byteOffset}`);
     }
     intervals.set(event.corpus, [...prior, interval]);
-    for (let i = 0; i < 2; i += 1) {
+    for (let i = 0; i < width; i += 1) {
       const before = corpus.original
         .readBigUInt64LE(byteOffset + i * 8)
         .toString(16)
@@ -381,7 +399,9 @@ function planPatches(events: Event[], corpora: Map<string, CorpusFile>): Planned
 
 function preservedBytesSha256(bytes: Buffer, patches: PlannedPatch[]): string {
   const preserved = Buffer.from(bytes);
-  for (const patch of patches) preserved.fill(0, patch.byteOffset, patch.byteOffset + 16);
+  for (const patch of patches) {
+    preserved.fill(0, patch.byteOffset, patch.byteOffset + patch.before.length * 8);
+  }
   return sha256(preserved);
 }
 
@@ -394,7 +414,7 @@ function applyPatches(
     const corpus = corpora.get(patch.corpus);
     if (!corpus) die(`missing corpus ${patch.corpus}`);
     const bytes = updated.get(patch.corpus) ?? Buffer.from(corpus.original);
-    for (let i = 0; i < 2; i += 1) {
+    for (let i = 0; i < patch.before.length; i += 1) {
       const before = bytes
         .readBigUInt64LE(patch.byteOffset + i * 8)
         .toString(16)
@@ -410,7 +430,9 @@ function applyPatches(
     if (!original || bytes.length !== original.length) die(`${name}: patch changed file length`);
     const ranges = patches.filter((patch) => patch.corpus === name);
     const allowed = new Set<number>();
-    for (const patch of ranges) for (let i = 0; i < 16; i += 1) allowed.add(patch.byteOffset + i);
+    for (const patch of ranges) {
+      for (let i = 0; i < patch.before.length * 8; i += 1) allowed.add(patch.byteOffset + i);
+    }
     for (let i = 0; i < bytes.length; i += 1) {
       if (!allowed.has(i) && bytes[i] !== original[i])
         die(`${name}: unexpected byte change at ${i}`);
@@ -459,7 +481,7 @@ function stageIndexMetadata(
       },
       originalInputs: {
         marker: 'preserved; caller inputs embedded in out.stream remain in unpatched bytes',
-        method: 'SHA-256 of the full corpus binary with patched 16-byte hash pairs zeroed',
+        method: 'SHA-256 of the full corpus binary with patched expectation values zeroed',
         preservedBytesSha256: preservedSha,
       },
     };
@@ -523,9 +545,7 @@ function makeReport(
       const end = events.find(
         (event): event is EndEvent => event.type === 'end' && event.battery === battery,
       );
-      const changes = patches.filter((patch) =>
-        patch.corpus.startsWith(battery === 'rig-battery' ? 'rig-' : 'motion-'),
-      );
+      const changes = patches.filter((patch) => batteryOf(patch.corpus) === battery);
       return [battery, { files: end?.files, fixtures: end?.fixtures, changes: changes.length }];
     }),
   );
@@ -535,7 +555,7 @@ function makeReport(
     provenance: {
       ...source,
       expectationInputs:
-        'caller inputs are embedded in out.stream; all bytes outside expected-hash patches are preserved',
+        'caller inputs are embedded in out.stream; all bytes outside expectation patches are preserved',
       expectationHashes: 'two identical current native Rust replay runs',
     },
     batteries,
@@ -616,13 +636,13 @@ function main(): void {
   if (mode === 'write' && binaryFiles.length > 0) {
     writeAtomically(files);
     process.stdout.write(
-      `Wrote ${patches.length} expected hash pairs and expectation metadata for ${binaryFiles.length} corpus files.\n`,
+      `Wrote ${patches.length} expectations and expectation metadata for ${binaryFiles.length} corpus files.\n`,
     );
   } else if (patches.length === 0) {
-    process.stdout.write('All recorded native hash pairs match the current corpora.\n');
+    process.stdout.write('All recorded native expectations match the current corpora.\n');
   } else {
     process.stdout.write(
-      `${patches.length} expected hash pairs differ across ${binaryFiles.length} corpus files.\n`,
+      `${patches.length} expectations differ across ${binaryFiles.length} corpus files.\n`,
     );
   }
 
