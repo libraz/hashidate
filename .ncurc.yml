@@ -1,6 +1,11 @@
 # Packages `ncu -u` must not raise, and why. Drop an entry once its blocker is
 # gone so the next run picks the package up again.
 #
-# Nothing is held. `.yarnrc.yml` sets npmMinimalAgeGate to 0, so no cooldown is
-# needed to keep ncu's proposals installable.
-reject: []
+# `.yarnrc.yml` sets npmMinimalAgeGate to 0, so no cooldown is needed to keep
+# ncu's proposals installable.
+reject:
+  # @libraz/libsonare: v2 renames or removes most of what the voice chain, the
+  # BGM worklet and the room impulse use (voiceChangeRealtime is gone,
+  # synthesizeRir takes a source object, the worklet factory and message types
+  # changed). The port has to be judged by ear against a render.
+  - "@libraz/libsonare"

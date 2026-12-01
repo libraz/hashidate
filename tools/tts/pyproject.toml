@@ -21,8 +21,9 @@ dependencies = [
     # torch filter because the model stack is already 3 GB and this is a 4 MB
     # wheel with no runtime dependency beyond NumPy — and because the same
     # library builds the viewer's room, so both ends of the audio path are
-    # described by one set of numbers.
-    "libsonare>=1.9",
+    # described by one set of numbers. Held below 2 with the viewer's copy: v2
+    # reshapes the API both ends call, and the port is judged by ear.
+    "libsonare>=1.9,<2",
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "soundfile>=0.12",
