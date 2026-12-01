@@ -3,12 +3,16 @@
  * operator's installed avatars.
  *
  *   yarn tsx tools/capture/motion.ts --label before [--avatars yoka,manuka]
- *     [--gestures listen,cover,faceCover,wave,chin]
+ *     [--gestures listen,cover,faceCover,wave,chin] [--trail]
  *
  * Each sample records when its screenshot request began and finished relative
  * to the start of the control API request. The image can be rendered at any
  * point in that interval; it is not an exact frame timestamp. Screenshots and
  * the manifest stay under ignored backup/ because they show purchased avatars.
+ *
+ * `--trail` replaces the screenshots and the video with one image per window:
+ * the path each hand, elbow and the head took, dotted every 100 ms, over a
+ * speed plot. See `trail.ts`.
  *
  * The tool starts its own loopback-only viewer and control server. It never
  * sends a command to another renderer attached to the operator's dev server.
@@ -18,7 +22,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium, type Page, type Video } from 'playwright';
+import { type Browser, chromium, type Page, type Video } from 'playwright';
 import {
   avatarReady,
   freePort,
@@ -33,6 +37,7 @@ import {
   stop,
   until,
 } from '../shared/dev-servers';
+import { attachTrail, captureTrail, installTrail, settleTrail, type Trail } from './trail';
 
 const OUT_ROOT = 'backup/motion-review';
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -67,6 +72,13 @@ interface Capture {
   samples: Sample[];
 }
 
+interface TrailCapture extends Omit<Trail, 'frames'> {
+  avatar: string;
+  sequence: string;
+  command: { gesture: string | null; side?: 'L' | 'R' };
+  file: string;
+}
+
 interface NeutralWait {
   avatar: string;
   requestStartedAt: string;
@@ -78,7 +90,7 @@ interface NeutralWait {
 function usage(message: string): never {
   console.error(message);
   console.error(
-    'usage: yarn tsx tools/capture/motion.ts --label <name> [--avatars yoka,manuka] [--gestures listen,cover,faceCover,wave,chin] [--chain|--no-chain] [--sparse] [--video-only]',
+    'usage: yarn tsx tools/capture/motion.ts --label <name> [--avatars yoka,manuka] [--gestures listen,cover,faceCover,wave,chin] [--chain|--no-chain] [--sparse|--video-only|--trail]',
   );
   process.exit(2);
 }
@@ -163,6 +175,41 @@ async function captureWindow(
   };
 }
 
+async function trailWindow(
+  page: Page,
+  browser: Browser,
+  control: number,
+  avatar: string,
+  sequence: string,
+  gesture: string | null,
+  side: 'L' | 'R',
+  windowMs: number,
+  directory: string,
+): Promise<TrailCapture> {
+  const file = `${slug(sequence)}.trail.png`;
+  const trail = await captureTrail(
+    page,
+    browser,
+    () => sendGesture(control, gesture, side),
+    windowMs,
+    `${avatar} · ${sequence}`,
+    join(directory, file),
+  );
+  const { frames, ...summary } = trail;
+  // Every frame's joints, beside the image and written as it is taken.
+  await writeFile(
+    join(directory, `${slug(sequence)}.trail.json`),
+    `${JSON.stringify({ stepMs: trail.stepMs, frames })}\n`,
+  );
+  return {
+    avatar,
+    sequence,
+    command: { gesture, side: gesture === null ? undefined : side },
+    file: join(avatar, file),
+    ...summary,
+  };
+}
+
 /** Stop the current gesture, let one renderer report arrive, then wait for its actual null state. */
 async function waitForNeutral(
   page: Page,
@@ -203,6 +250,7 @@ async function main(): Promise<number> {
       'no-chain': { type: 'boolean', default: false },
       sparse: { type: 'boolean', default: false },
       'video-only': { type: 'boolean', default: false },
+      trail: { type: 'boolean', default: false },
     },
     strict: true,
   });
@@ -224,6 +272,9 @@ async function main(): Promise<number> {
     usage('--gestures takes a comma-separated list of ids or all');
   }
   const captureChain = values.chain && !values['no-chain'];
+  if ([values.sparse, values['video-only'], values.trail].filter(Boolean).length > 1) {
+    usage('--sparse, --video-only and --trail are alternatives');
+  }
 
   const output = resolve(ROOT, OUT_ROOT, label);
   if (existsSync(output)) usage(`${join(OUT_ROOT, label)} already exists; choose a new label`);
@@ -233,6 +284,7 @@ async function main(): Promise<number> {
   let controlProc: Proc | null = null;
   let viteProc: Proc | null = null;
   const captures: Capture[] = [];
+  const trails: TrailCapture[] = [];
   const neutralWaits: NeutralWait[] = [];
   const videos: Array<{ avatar: string; file: string; pageCreatedAt: string }> = [];
   try {
@@ -240,7 +292,13 @@ async function main(): Promise<number> {
     viteProc = await startVite(vite, control);
     const browser = await chromium.launch({
       headless: true,
-      args: ['--enable-webgl', '--ignore-gpu-blocklist'],
+      // A trail steps far more frames than it draws, and the software renderer a headless
+      // browser falls back to spends every core on each one it does draw.
+      args: [
+        '--enable-webgl',
+        '--ignore-gpu-blocklist',
+        ...(values.trail && process.platform === 'darwin' ? ['--use-angle=metal'] : []),
+      ],
     });
     try {
       for (const avatar of avatars) {
@@ -249,12 +307,14 @@ async function main(): Promise<number> {
         const context = await browser.newContext({
           viewport: VIEWPORT,
           deviceScaleFactor: 1,
-          recordVideo: { dir: directory, size: VIEWPORT },
+          // A trail steps the page's clock by hand, which a recording cannot follow.
+          ...(values.trail ? {} : { recordVideo: { dir: directory, size: VIEWPORT } }),
         });
         let video: Video | null = null;
         let pageCreatedAt = '';
         try {
           const page = await context.newPage();
+          if (values.trail) await installTrail(page);
           pageCreatedAt = new Date().toISOString();
           video = page.video();
           const pageErrors: string[] = [];
@@ -272,6 +332,7 @@ async function main(): Promise<number> {
             READY_TIMEOUT_MS,
           );
           await page.waitForTimeout(750);
+          if (values.trail) await attachTrail(page);
 
           const reportedVocabulary: { value: { gestures?: Gesture[] } | null } = { value: null };
           await until(
@@ -301,6 +362,23 @@ async function main(): Promise<number> {
           for (const gesture of gestures) {
             // Establish the same neutral departure for every standalone take.
             await waitForNeutral(page, control, avatar, neutralWaits);
+            if (values.trail) {
+              await settleTrail(page);
+              trails.push(
+                await trailWindow(
+                  page,
+                  browser,
+                  control,
+                  avatar,
+                  `gesture-${gesture}-R`,
+                  gesture,
+                  'R',
+                  INDIVIDUAL_SAMPLES_MS[INDIVIDUAL_SAMPLES_MS.length - 1],
+                  directory,
+                ),
+              );
+              continue;
+            }
             captures.push(
               await captureWindow(
                 page,
@@ -331,6 +409,22 @@ async function main(): Promise<number> {
                 throw new Error(`avatar ${avatar} does not advertise chain gesture ${gesture}`);
               }
               const name = `${String(index + 1).padStart(2, '0')}-${gesture ?? 'stop'}-${side}`;
+              if (values.trail) {
+                trails.push(
+                  await trailWindow(
+                    page,
+                    browser,
+                    control,
+                    avatar,
+                    `chain-${name}`,
+                    gesture,
+                    side,
+                    TRANSITION_SAMPLES_MS[TRANSITION_SAMPLES_MS.length - 1],
+                    directory,
+                  ),
+                );
+                continue;
+              }
               captures.push(
                 await captureWindow(
                   page,
@@ -373,14 +467,21 @@ async function main(): Promise<number> {
           requestedGestures: all ? 'all' : requested,
           chain: captureChain,
           videoOnly: values['video-only'],
+          trail: values.trail,
           samplingOffsetsMs: {
-            individual: values['video-only']
-              ? []
-              : values.sparse
-                ? SPARSE_SAMPLES_MS
-                : INDIVIDUAL_SAMPLES_MS,
-            nod: values['video-only'] ? [] : values.sparse ? SPARSE_SAMPLES_MS : NOD_SAMPLES_MS,
-            transition: values['video-only'] ? [] : TRANSITION_SAMPLES_MS,
+            individual:
+              values['video-only'] || values.trail
+                ? []
+                : values.sparse
+                  ? SPARSE_SAMPLES_MS
+                  : INDIVIDUAL_SAMPLES_MS,
+            nod:
+              values['video-only'] || values.trail
+                ? []
+                : values.sparse
+                  ? SPARSE_SAMPLES_MS
+                  : NOD_SAMPLES_MS,
+            transition: values['video-only'] || values.trail ? [] : TRANSITION_SAMPLES_MS,
           },
           videos,
           transitionSequence: DEFAULT_CHAIN,
@@ -388,7 +489,10 @@ async function main(): Promise<number> {
             'expectedOffsetMs, screenshotRequestedOffsetMs, and screenshotCompletedOffsetMs use monotonic time from request start. The screenshot can be rendered anywhere within the requested/completed interval. requestStartedAt and acceptedAt provide the UTC request bracket.',
           videoClock:
             'pageCreatedAt is an approximate UTC anchor for the WebM timeline. Playwright does not expose the exact first-frame timestamp; command request times provide later UTC anchors.',
+          trailClock:
+            'A trail is stepped at stepMs a frame from the frame the command was first seen in; baseOffsetMs and the per-frame file beside each image are on that clock, not the wall clock.',
           captures,
+          trails,
           neutralWaits,
         },
         null,
@@ -400,7 +504,7 @@ async function main(): Promise<number> {
     if (viteProc !== null) await stop(viteProc, vite).catch(killAll);
   }
   console.log(
-    `captured ${captures.length} windows for ${avatars.join(', ')} at ${join(OUT_ROOT, label)}`,
+    `captured ${captures.length + trails.length} windows for ${avatars.join(', ')} at ${join(OUT_ROOT, label)}`,
   );
   return 0;
 }
