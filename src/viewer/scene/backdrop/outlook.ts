@@ -4,11 +4,11 @@ import type { TextureBin } from './textures';
 /**
  * What the window shows, and the weather on the glass it is seen through.
  *
- * The view is a crop of a photographed panorama, sampled by the direction from
- * the camera rather than painted on a plane behind the opening. That is what a
- * view a city away actually does: it is at infinity, so it slides with the
- * camera's angle and never with its position, and the frame of the window moves
- * across it rather than carrying it along.
+ * The view is a wide still, sampled by the direction from the camera rather
+ * than painted on a plane behind the opening. That is what a view a street away
+ * actually does: it is at infinity, so it slides with the camera's angle and
+ * never with its position, and the frame of the window moves across it rather
+ * than carrying it along.
  *
  * Rain is the same material, not a layer over it. Water on glass is a lens —
  * each bead shows a small inverted image of what is behind it — so a drop can
@@ -16,50 +16,48 @@ import type { TextureBin } from './textures';
  * of the drop. A white alpha streak over the pane is what it looked like before,
  * and it read as scratches.
  *
- * The panoramas are CC0 from Poly Haven; see `VIEWS` for which is which.
+ * The four views are one generated image of one neighbourhood and three
+ * re-lightings of it; see `VIEWS`.
  */
 
 export interface View {
-  /** Equirectangular crop under `public/textures/`, centred straight ahead. */
+  /** Image under `public/textures/`, centred straight ahead. */
   path: string;
-  /** Angular extent of the crop, in degrees. */
+  /** Angular extent of the image, in degrees. */
   yawSpan: number;
   pitchSpan: number;
   /**
-   * Where the photograph's horizon sits, in degrees above the camera's eye
-   * line. The bust framing sees the opening from about 0° to +14°, so this
-   * decides which band of the photograph that is.
+   * How far the image's centre sits above the camera's eye line, in degrees.
+   * The bust framing sees the opening from about 0° to +14°, so this decides
+   * which band of the image that is.
    */
   horizon: number;
-  /** Horizontal aim within the crop, in degrees; the pane stays fixed. */
-  yawOffset?: number;
 }
 
 /**
- * The four crops, 100° by 70° out of 8K tonemapped panoramas.
+ * Where every view is hung. The pane only ever shows a band a few degrees tall
+ * near the image's centre, where reading it as angle-per-pixel is
+ * indistinguishable from its true projection.
  *
- * Each is turned so the part worth seeing lands about 12° right of straight
- * ahead, which is where the window is from the bust framing.
+ * 70° across rather than the lens's 100°: at 1536 px the wider span left the
+ * pane about 15 px per degree, under half of what a 1080-line frame draws.
+ * Raised 5° so the band holds the roof ridges, the hills and the apartment
+ * block. Level, the bust framing saw sky from sill to head.
+ */
+const HUNG = { yawSpan: 70, pitchSpan: 46.7, horizon: 5 } as const;
+
+/**
+ * The same rooftops four times.
+ *
+ * One place, because the room is one room: the four used to be four cities,
+ * and a window that changes country with the hour is the first thing that says
+ * the wall behind the avatar is a picture.
  */
 export const VIEWS = {
-  /** `sunset_jhbcentral`: rooftops over a street, the last light behind them. */
-  dusk: { path: '/textures/view-dusk.jpg', yawSpan: 100, pitchSpan: 70, horizon: 0 },
-  /**
-   * `shanghai_bund`: aim toward the towers so their lights appear in the pane,
-   * rather than leaving the visible band as empty sky. The horizon stays low
-   * so the promenade remains below the sill.
-   */
-  night: {
-    path: '/textures/view-night.jpg',
-    yawSpan: 100,
-    pitchSpan: 70,
-    horizon: 0,
-    yawOffset: -32,
-  },
-  /** `hotel_rooftop_balcony`: a coastal town under a white sky. */
-  morning: { path: '/textures/view-morning.jpg', yawSpan: 100, pitchSpan: 70, horizon: 9 },
-  /** `urban_street_01`: a leafy residential street with damp paving. */
-  rain: { path: '/textures/view-rain.jpg', yawSpan: 100, pitchSpan: 70, horizon: -4 },
+  dusk: { path: '/textures/view-dusk.jpg', ...HUNG },
+  night: { path: '/textures/view-night.jpg', ...HUNG },
+  morning: { path: '/textures/view-morning.jpg', ...HUNG },
+  rain: { path: '/textures/view-rain.jpg', ...HUNG },
 } as const satisfies Record<string, View>;
 
 export interface OutlookOptions {
@@ -101,7 +99,6 @@ const fragmentShader = /* glsl */ `
 uniform sampler2D uView;
 uniform vec2 uSpan;
 uniform float uHorizon;
-uniform float uYawOffset;
 uniform float uIntensity;
 uniform float uSaturation;
 uniform vec3 uHaze;
@@ -131,7 +128,7 @@ vec2 hash2(vec2 p) {
 vec3 outside(vec3 dir, vec2 bend, float lod) {
   float yaw = atan(dir.x, -dir.z);
   float pitch = asin(clamp(dir.y, -1.0, 1.0));
-  vec2 uv = vec2(0.5 + (yaw + uYawOffset) / uSpan.x, 0.5 + (pitch - uHorizon) / uSpan.y) + bend;
+  vec2 uv = vec2(0.5 + yaw / uSpan.x, 0.5 + (pitch - uHorizon) / uSpan.y) + bend;
   vec3 c = textureLod(uView, uv, lod).rgb;
   // Haze settles at the horizon and thins above it, as air does over a city.
   float h = exp(-abs(pitch - uHorizon) * 4.0) * uHazeAmount;
@@ -277,7 +274,6 @@ export function outlook(bin: TextureBin, view: View, opts: OutlookOptions): Outl
       uView: { value: map },
       uSpan: { value: new THREE.Vector2(deg(view.yawSpan), deg(view.pitchSpan)) },
       uHorizon: { value: deg(view.horizon) },
-      uYawOffset: { value: deg(view.yawOffset ?? 0) },
       uIntensity: { value: opts.intensity },
       uSaturation: { value: opts.saturation },
       uHaze: { value: haze },

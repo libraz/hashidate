@@ -191,15 +191,27 @@ function externalMap(
  */
 export function pbrMaps(
   bin: TextureBin,
-  paths: { color: string; normal: string; roughness: string },
+  paths: { color: string; normal: string; roughness?: string },
   repeatX: number,
   repeatY: number,
 ): PbrMaps {
   return {
     color: externalMap(bin, paths.color, repeatX, repeatY, true),
     normal: externalMap(bin, paths.normal, repeatX, repeatY, false),
-    roughness: externalMap(bin, paths.roughness, repeatX, repeatY, false),
+    roughness: paths.roughness ? externalMap(bin, paths.roughness, repeatX, repeatY, false) : null,
   };
+}
+
+/** A white disc fading to nothing at its rim: the alpha of a contact shadow. */
+export function contactShadow(bin: TextureBin): THREE.Texture | null {
+  const ctx = surface(128, 128);
+  if (!ctx) return null;
+  const fade = ctx.createRadialGradient(64, 64, 20, 64, 64, 64);
+  fade.addColorStop(0, 'rgba(255,255,255,1)');
+  fade.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, 128, 128);
+  return finish(ctx, bin, 1, 1);
 }
 
 // --- surfaces ---------------------------------------------------------------

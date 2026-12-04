@@ -127,6 +127,6 @@ yarn test          # vitest
 
 `public/models/` の中身は含みません。アバターは市販のモデルで、それぞれの作者の定めた条件の下にあります。チェックアウトして手に入るのはランタイムであって、それが動かしてきたキャラクターではありません。
 
-`public/textures/` の壁・床・布・棚・ラグのテクスチャは ambientCG の CC0 1.0 です（`WoodFloor001`、`Fabric019`、`Fabric036`、`Plaster001`、`Wood095`、`Carpet016`）。窓の外の景色（`view-*.jpg`）は Poly Haven の CC0 1.0 のパノラマから切り出しています（`sunset_jhbcentral`、`shanghai_bund`、`hotel_rooftop_balcony`、`urban_street_01`）。
+`public/textures/` の床・布・棚のテクスチャと、壁紙の下地の凹凸は ambientCG の CC0 1.0 です（`WoodFloor051`、`Fabric019`、`Fabric036`、`Plaster001`、`Wood095`）。壁紙（`wallpaper-sprig-base.jpg`）、ラグ（`rug-braided-*.jpg`）、窓の外の景色（`view-*.jpg`）は生成した画像です。景色は 1 つの街並みを描き、それを夕暮れ・夜・雨に描き直しているので、どの時間帯でも部屋は同じ場所を向いています。
 
-額装ポスターは、Poly Haven の CC0 [Standing Picture Frame 02](https://polyhaven.com/a/standing_picture_frame_02) に生成した絵を貼っています。
+額装した絵は、Poly Haven の CC0 [Hanging Picture Frame 01](https://polyhaven.com/a/hanging_picture_frame_01) と [02](https://polyhaven.com/a/hanging_picture_frame_02) に生成した絵を入れています。

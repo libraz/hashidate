@@ -72,7 +72,7 @@ describe('shared furniture loading', () => {
     assets.attach(scene);
     assets.detach(scene);
     assets.attach(scene);
-    expect(callbacks).toHaveLength(15);
+    expect(callbacks).toHaveLength(18);
     expect(assets.root.parent).toBe(scene);
     assets.dispose();
   });

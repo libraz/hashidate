@@ -50,6 +50,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** How strongly each room's pane mirrors the borrowed map. */
+const PANE_SHEEN: Record<string, number> = { dusk: 0.5, night: 0.2, morning: 0.6, rain: 0.5 };
+
 describe('backdrop reflection maps', () => {
   it('gives every room its borrowed map while preserving pane strengths', () => {
     const environment = new THREE.Texture();
@@ -57,7 +60,7 @@ describe('backdrop reflection maps', () => {
     for (const pattern of PATTERNS) {
       const built = pattern.build([], environment);
       const reflective = standardMaterialsIn(built.root).filter(
-        (material) => material.envMapIntensity > 2,
+        (material) => material.name === 'window-glazing',
       );
 
       expect(reflective, pattern.id).toHaveLength(1);
@@ -65,10 +68,8 @@ describe('backdrop reflection maps', () => {
         reflective.every((material) => material.envMap === environment),
         pattern.id,
       ).toBe(true);
-      expect(
-        reflective.map((material) => material.envMapIntensity).sort((a, b) => a - b),
-        pattern.id,
-      ).toEqual([2.2]);
+      // A studio map at full strength veils the view; night keeps the least.
+      expect(reflective[0]?.envMapIntensity, pattern.id).toBe(PANE_SHEEN[pattern.id]);
 
       built.root.traverse((object) => {
         if (object instanceof THREE.Mesh) object.geometry.dispose();
@@ -80,7 +81,7 @@ describe('backdrop reflection maps', () => {
     for (const pattern of PATTERNS) {
       const built = pattern.build([]);
       const reflective = standardMaterialsIn(built.root).filter(
-        (material) => material.envMapIntensity > 2,
+        (material) => material.name === 'window-glazing',
       );
 
       expect(reflective, pattern.id).toHaveLength(1);
@@ -102,7 +103,7 @@ describe('backdrop reflection maps', () => {
 
     stage.setBackdrop('rain');
     const reflective = standardMaterialsIn(scene).filter(
-      (material) => material.envMapIntensity > 2,
+      (material) => material.name === 'window-glazing',
     );
 
     expect(reflective).toHaveLength(1);
@@ -120,7 +121,7 @@ describe('backdrop reflection maps', () => {
     for (const pattern of PATTERNS) {
       stage.setBackdrop(pattern.id);
       const beforeSuspend = standardMaterialsIn(scene).filter(
-        (material) => material.envMapIntensity > 2,
+        (material) => material.name === 'window-glazing',
       );
       expect(beforeSuspend, pattern.id).toHaveLength(1);
       expect(
@@ -132,7 +133,7 @@ describe('backdrop reflection maps', () => {
       stage.suspend();
       stage.resume();
       const afterResume = standardMaterialsIn(scene).filter(
-        (material) => material.envMapIntensity > 2,
+        (material) => material.name === 'window-glazing',
       );
       expect(afterResume).toEqual(beforeSuspend);
       expect(afterResume.every((material) => material.envMap === environment)).toBe(true);
@@ -168,7 +169,7 @@ describe('shared furniture reflection maps', () => {
 
     expect(callbacks).toHaveLength(0);
     assets.attach(new THREE.Scene());
-    expect(callbacks).toHaveLength(15);
+    expect(callbacks).toHaveLength(18);
     expect(providerCalls).toBe(0);
     callbacks[0]?.({ scene } as GLTF);
 

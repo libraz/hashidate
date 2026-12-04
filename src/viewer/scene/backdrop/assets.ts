@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clockDial } from './clock-finish';
 import { ClockHands } from './clock-hands';
 import { linenMaterial, timberMaterial } from './finishes';
-import type { TextureBin } from './textures';
+import { contactShadow, type TextureBin } from './textures';
 
 // These URLs are source imports rather than paths under `public/`: Vite then
 // serves them even when the development server was already running before a
@@ -17,6 +17,12 @@ const TABLE_URL = new URL('./assets/round-table.glb', import.meta.url).href;
 const TEA_SET_URL = new URL('./assets/tea-set.glb', import.meta.url).href;
 const VASE_URL = new URL('./assets/vase-tall.glb', import.meta.url).href;
 const JUG_URL = new URL('./assets/vase-jug.glb', import.meta.url).href;
+const BEDSIDE_URL = new URL('./assets/bedside-table.glb', import.meta.url).href;
+const ALARM_CLOCK_URL = new URL('./assets/alarm-clock.glb', import.meta.url).href;
+const SUCCULENT_URL = new URL('./assets/succulent.glb', import.meta.url).href;
+const BOOKS_URL = new URL('./assets/books-stack.glb', import.meta.url).href;
+const FRAME_BLACK_URL = new URL('./assets/hanging-frame-black.glb', import.meta.url).href;
+const FRAME_WHITE_URL = new URL('./assets/hanging-frame-white.glb', import.meta.url).href;
 const PHOTO_URL = new URL('./assets/photo-frame.glb', import.meta.url).href;
 const WALL_CLOCK_URL = new URL('./assets/wall-clock.glb', import.meta.url).href;
 const BASKET_URL = new URL('./assets/wicker-basket.glb', import.meta.url).href;
@@ -38,6 +44,12 @@ interface FurnitureSpec {
    * because a teapot or a clock face reads as an object through its texture.
    */
   finish?: { color: number; roughness: number };
+  /**
+   * Width and depth of a soft dark patch on the floor beneath the piece. The
+   * back of the room is out of the key's reach, so nothing there casts a shadow
+   * and a basket or a pot hovers without one.
+   */
+  contact?: readonly [number, number];
 }
 
 /**
@@ -52,8 +64,10 @@ const COMMODE_TOP = 0.751;
 const FURNITURE: readonly FurnitureSpec[] = [
   {
     url: BED_URL,
-    position: [-1.48, 0, -1.42],
-    rotationY: Math.PI / 2,
+    // Headboard on the back wall, in the left corner. Side-on to the camera its
+    // foot post stood a pace from the avatar and filled the left of a bust shot.
+    position: [-1.86, 0, -1.3],
+    rotationY: 0,
     finishKind: 'bed',
   },
   {
@@ -68,7 +82,7 @@ const FURNITURE: readonly FurnitureSpec[] = [
   },
   {
     url: SOFA_URL,
-    position: [-2.18, 0, 0.25],
+    position: [-2.18, 0, 0.7],
     rotationY: Math.PI / 2,
     finishKind: 'sofa',
   },
@@ -77,26 +91,26 @@ const FURNITURE: readonly FurnitureSpec[] = [
     // The pillow asset's pivot is at its own middle, not at its base.  The
     // bed's mattress is about 0.5 m from the floor, so adding half the pillow
     // thickness seats it on the duvet instead of hanging above it.
-    position: [-1.48, 0.46, -1.35],
-    rotationY: Math.PI / 2,
+    position: [-1.93, 0.46, -1.75],
+    rotationY: 0,
     finishKind: 'pillows',
   },
-  // The rear easel sits inside the wall; the scanned front and glazing remain.
+  // Two hanging frames above the shelf, backs flat on the wall and centres
+  // level. A standing frame pushed into the wall leaned, and hung its print askew.
+  // Small and low: the full shot sees the back wall only up to about 1.75 m.
   {
-    url: PHOTO_URL,
-    position: [-1.12, 1.38, -2.36],
-    rotationY: -Math.PI / 2,
-    rotationZ: -0.018,
-    scale: 1.55,
-    artwork: '/textures/poster-peonies.jpg',
+    url: FRAME_BLACK_URL,
+    position: [-0.95, 1.608, -2.399],
+    rotationY: 0,
+    scale: 0.4,
+    artwork: '/textures/print-flowers.jpg',
   },
   {
-    url: PHOTO_URL,
-    position: [-0.73, 1.36, -2.38],
-    rotationY: -Math.PI / 2,
-    rotationZ: 0.02,
-    scale: 1.18,
-    artwork: '/textures/poster-moon-garden.jpg',
+    url: FRAME_WHITE_URL,
+    position: [-0.55, 1.621, -2.399],
+    rotationY: 0,
+    scale: 0.45,
+    artwork: '/textures/print-seaside.jpg',
   },
   // Poly Haven CC0 props from here down, at their scanned scale unless noted.
   {
@@ -105,18 +119,19 @@ const FURNITURE: readonly FurnitureSpec[] = [
     url: PLANT_URL,
     position: [1.62, 0, -1.62],
     rotationY: 0.7,
+    contact: [0.62, 0.62],
   },
   {
     // A 1.3 m coffee table, taken down to a 78 cm, 29 cm high low table in
     // front of the sofa.
     url: TABLE_URL,
-    position: [-1.35, 0, 0.25],
+    position: [-1.35, 0, 0.7],
     rotationY: 0,
     scale: 0.6,
   },
   {
     url: TEA_SET_URL,
-    position: [-1.35, 0.294, 0.25],
+    position: [-1.35, 0.294, 0.7],
     rotationY: 1.25,
     scale: 0.55,
   },
@@ -139,11 +154,32 @@ const FURNITURE: readonly FurnitureSpec[] = [
     clock: true,
   },
   {
-    // CC0 ceramic jug on the wall shelf.
-    url: JUG_URL,
-    position: [-0.87, 1.113, -2.25],
+    // A 19 cm succulent at the free end of the wall shelf.
+    url: SUCCULENT_URL,
+    position: [-0.45, 1.113, -2.28],
     rotationY: 0.4,
-    scale: 0.32,
+    scale: 0.7,
+  },
+  {
+    // Three volumes lying flat on the commode; `rotationZ` turns the upright
+    // set onto its covers, and the lift is half the lowest book's thickness.
+    url: BOOKS_URL,
+    position: [2.3, COMMODE_TOP + 0.019, -2.12],
+    rotationY: 0,
+    rotationZ: Math.PI / 2,
+  },
+  {
+    // A 55 cm bedside table under the wall shelf, painted with the bed.
+    url: BEDSIDE_URL,
+    position: [-0.75, 0, -2.165],
+    rotationY: 0,
+    finish: { color: 0xfaf8f4, roughness: 0.48 },
+    contact: [0.66, 0.56],
+  },
+  {
+    url: ALARM_CLOCK_URL,
+    position: [-0.86, 0.548, -2.14],
+    rotationY: 0,
   },
   {
     // On the sill, right of the procedural plant, clear of the curtain.
@@ -153,9 +189,11 @@ const FURNITURE: readonly FurnitureSpec[] = [
     scale: 0.55,
   },
   {
+    // Against the wall under the sill, where a basket is kept, not mid-floor.
     url: BASKET_URL,
-    position: [1.02, 0, -1.4],
-    rotationY: -0.3,
+    position: [1.15, 0, -2.12],
+    rotationY: -0.1,
+    contact: [0.52, 0.44],
   },
 ];
 
@@ -175,6 +213,7 @@ export class SceneryAssets {
   /** Loads start on the first `attach`, so a viewer that never shows a room fetches nothing. */
   private loading = false;
   private clock: ClockHands | null = null;
+  private contact: THREE.Texture | null = null;
   /** The mounted room's `environmentIntensity`, which furniture reflections scale with. */
   private roomIntensity = 1;
   /** Every material holding the borrowed map, rescaled when the room changes. */
@@ -355,6 +394,26 @@ export class SceneryAssets {
     return material;
   }
 
+  /** Lay the contact patch under a loaded piece; without a canvas there is none. */
+  private ground(spec: FurnitureSpec, [width, depth]: readonly [number, number]): void {
+    this.contact ??= contactShadow(this.textures);
+    if (!this.contact) return;
+    const patch = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, depth).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        map: this.contact,
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+      }),
+    );
+    // Above the boards, below the rug's 7 mm.
+    patch.position.set(spec.position[0], 0.003, spec.position[2]);
+    patch.rotation.y = spec.rotationY;
+    this.root.add(patch);
+  }
+
   private load(loader: GLTFLoader, spec: FurnitureSpec): void {
     loader.load(
       spec.url,
@@ -421,10 +480,9 @@ export class SceneryAssets {
           const materials = (
             Array.isArray(object.material) ? object.material : [object.material]
           ).map((material) => {
-            if (!spec.artwork || material.name !== 'standing_picture_frame_02_glass')
-              return material;
+            if (!/_glass$/i.test(material.name)) return material;
             // Scanned glass contains dark reflections of the source room. A clear
-            // pane lets this room, rather than that photograph, sit over the print.
+            // pane lets this room, rather than that photograph, sit over what it covers.
             release(material);
             return new THREE.MeshStandardMaterial({
               name: 'picture-glazing',
@@ -461,21 +519,24 @@ export class SceneryAssets {
           if (!spec.finish) {
             for (const material of materials) {
               if (!(material instanceof THREE.MeshStandardMaterial)) continue;
-              if (spec.artwork && material.name === 'standing_picture_frame_02_artwork') {
+              if (spec.artwork && material.name.endsWith('_artwork')) {
                 const original = material.map;
                 const replacement = new THREE.TextureLoader().load(spec.artwork);
                 replacement.colorSpace = THREE.SRGBColorSpace;
                 replacement.flipY = false;
-                // Preserve the glTF UV transform while changing just the image.
-                if (original) {
-                  replacement.offset.copy(original.offset);
-                  replacement.repeat.copy(original.repeat);
-                  replacement.rotation = original.rotation;
-                  replacement.center.copy(original.center);
-                  replacement.channel = original.channel;
+                // The scan's picture sits in a corner of its atlas; stretch the
+                // replacement over exactly the UV rectangle the pane uses.
+                const uv = object.geometry.getAttribute('uv');
+                const box = new THREE.Box2();
+                for (let i = 0; i < uv.count; i++) {
+                  box.expandByPoint(new THREE.Vector2(uv.getX(i), uv.getY(i)));
                 }
+                const size = box.getSize(new THREE.Vector2());
+                replacement.repeat.set(1 / size.x, 1 / size.y);
+                replacement.offset.set(-box.min.x / size.x, -box.min.y / size.y);
                 replacement.anisotropy = 8;
                 material.map = replacement;
+                material.normalMap = null;
                 material.color.set(0xffffff);
                 material.needsUpdate = true;
                 original?.dispose();
@@ -493,6 +554,7 @@ export class SceneryAssets {
           );
         });
         this.root.add(scene);
+        if (spec.contact) this.ground(spec, spec.contact);
       },
       undefined,
       (error) => console.warn(`Unable to load room furniture: ${spec.url}`, error),

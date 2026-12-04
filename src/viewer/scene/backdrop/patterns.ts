@@ -4,7 +4,19 @@ import type { Localized } from '@/i18n/locale';
 import { bedroomDetails } from './decor';
 import { linenMaterial } from './finishes';
 import { type OutlookOptions, outlook, VIEWS } from './outlook';
-import { casement, curtains, foldedPanel, garland, plant, ROOM, rug, shell, WINDOW } from './parts';
+import {
+  casement,
+  curtains,
+  door,
+  foldedPanel,
+  garland,
+  plant,
+  ROOM,
+  rug,
+  shell,
+  WINDOW,
+  wallPlate,
+} from './parts';
 import { pbrMaps, type TextureBin } from './textures';
 
 /**
@@ -128,8 +140,9 @@ const unlit = (hex: number, map?: THREE.Texture | null): THREE.MeshBasicMaterial
  * layer with a low roughness gets the sheen and the reflection of the room's
  * light and nothing else, which is all a window at this distance shows.
  */
-const glazing = (environment: THREE.Texture | null = null): THREE.MeshStandardMaterial =>
+const glazing = (environment: THREE.Texture | null, sheen: number): THREE.MeshStandardMaterial =>
   new THREE.MeshStandardMaterial({
+    name: 'window-glazing',
     color: 0xeaf2ff,
     roughness: 0.06,
     metalness: 0,
@@ -137,7 +150,7 @@ const glazing = (environment: THREE.Texture | null = null): THREE.MeshStandardMa
     transparent: true,
     opacity: 0.14,
     depthWrite: false,
-    envMapIntensity: 2.2,
+    envMapIntensity: sheen,
   });
 
 // --- shared construction -----------------------------------------------------
@@ -155,6 +168,13 @@ interface Surfaces {
   floorSpread: number;
   floorGapHex: number;
   seed: number;
+  /**
+   * How strongly the pane mirrors the reflection map. The map is a lit studio,
+   * so at full strength its panels lie over the view as an even milky veil and
+   * the window reads as a lamp; a night pane at 2.2 measured brighter than
+   * anything outside it.
+   */
+  glassSheen: number;
 }
 
 /** Shell, window and sill, with the finishes a pattern chose. */
@@ -171,29 +191,31 @@ function room(
   const wallpaper = pbrMaps(
     bin,
     {
-      color: '/textures/wall-painted-base.jpg',
+      color: '/textures/wallpaper-sprig-base.jpg',
       normal: '/textures/wall-painted-normal.jpg',
       roughness: '/textures/wall-painted-roughness.jpg',
     },
-    2.2,
-    1.45,
+    // A 90 cm tile on the back wall, which puts its sprigs 15 cm apart.
+    5.8,
+    2.9,
   );
   const floorboards = pbrMaps(
     bin,
     {
-      color: '/textures/wood-floor-light-base.jpg',
-      normal: '/textures/wood-floor-light-normal.jpg',
-      roughness: '/textures/wood-floor-light-roughness.jpg',
+      color: '/textures/floor-oak-base.jpg',
+      normal: '/textures/floor-oak-normal.jpg',
+      roughness: '/textures/floor-oak-roughness.jpg',
     },
-    2.6,
-    3.5,
+    // Boards run toward the camera, about 13 cm wide at this repeat.
+    3.6,
+    4.4,
   );
   group.add(
     shell({
       // The room is actually white.  Time of day comes from the light and the
       // view through the window, not from repainting every wall per preset.
-      // The painted plaster scan adds fine mineral grain rather than a textile
-      // weave; the ceiling stays plain so that grain does not cover every surface.
+      // Sprigged paper over the painted-plaster scan's relief, which gives the
+      // paper a tooth; the ceiling stays plain so no pattern covers every surface.
       wall: surfaceOf(wallpaper.color, 0xf4f1ed, 0.82, {
         normalMap: wallpaper.normal,
         normalScale: new THREE.Vector2(0.12, 0.12),
@@ -219,10 +241,30 @@ function room(
     casement({
       frame: paint(0xffffff, 0.58),
       sill: paint(0xffffff, 0.58),
-      glass: glazing(environment),
+      glass: glazing(environment, surfaces.glassSheen),
       view,
     }),
   );
+
+  // The way in, on the wall the camera only finds when it turns right, with
+  // its switch on the latch side and a socket low on the back wall.
+  const joinery = paint(0xffffff, 0.58);
+  const lever = new THREE.MeshStandardMaterial({
+    color: 0xc3a16c,
+    metalness: 0.72,
+    roughness: 0.34,
+  });
+  const entry = door({ leaf: joinery, frame: joinery, handle: lever });
+  entry.rotation.y = -Math.PI / 2;
+  entry.position.set(ROOM.halfWidth, 0, -0.9);
+  const plateFinish = paint(0xfbfaf7, 0.5);
+  const slots = paint(0x3a3a3a, 0.7);
+  const lightSwitch = wallPlate(plateFinish, slots, 'switch');
+  lightSwitch.rotation.y = -Math.PI / 2;
+  lightSwitch.position.set(ROOM.halfWidth, 1.2, -0.29);
+  const socket = wallPlate(plateFinish, slots, 'socket');
+  socket.position.set(-0.35, 0.25, ROOM.backZ);
+  group.add(entry, lightSwitch, socket);
 
   const fairyLights = garland(unlit(0xffd4a8), paint(0xe8a8b9, 0.6), {
     from: new THREE.Vector3(-2.35, 2.35, ROOM.backZ + 0.05),
@@ -283,25 +325,21 @@ function furnishRoom(bin: TextureBin): THREE.Group {
   pot.position.set(WINDOW.centerX - 0.3, WINDOW.sillY, ROOM.backZ + 0.07);
   group.add(pot);
 
-  // ambientCG `Carpet016`: quiet wool pile, cool enough to pick up the
-  // avatars' pale blues without introducing a second graphic pattern.
-  const pile = pbrMaps(
+  // A round braided rug, one image across the whole of it: the braid runs in
+  // rings, which a tiled pile cannot do. Round so the rings are not stretched.
+  // The normal map is the braid's own relief, so the key rakes across it.
+  const braid = pbrMaps(
     bin,
-    {
-      color: '/textures/carpet-wool-base.jpg',
-      normal: '/textures/carpet-wool-normal.jpg',
-      roughness: '/textures/carpet-wool-roughness.jpg',
-    },
-    2.3 / 1.7,
+    { color: '/textures/rug-braided-base.jpg', normal: '/textures/rug-braided-normal.jpg' },
+    1,
     1,
   );
   const mat = rug(
-    surfaceOf(pile.color, 0xe8eef2, 1, {
-      normalMap: pile.normal,
-      normalScale: new THREE.Vector2(0.3, 0.3),
-      roughnessMap: pile.roughness,
+    surfaceOf(braid.color, 0xe8eef2, 1, {
+      normalMap: braid.normal,
+      normalScale: new THREE.Vector2(0.6, 0.6),
     }),
-    { width: 2.3, depth: 1.7 },
+    { width: 1.9, depth: 1.9 },
   );
   mat.position.set(-0.1, 0.007, -0.3);
   group.add(mat);
@@ -414,13 +452,14 @@ const dusk: Pattern = {
       floorSpread: 0.22,
       floorGapHex: 0x4a3623,
       seed: 1201,
+      glassSheen: 0.5,
     };
     const windowView = outlook(bin, VIEWS.dusk, {
       ...pane,
-      intensity: 1.15,
+      intensity: 1.3,
       saturation: 1.05,
-      haze: { hex: 0xf3a27a, amount: 0.18 },
-      defocus: 1.6,
+      haze: { hex: 0xf3a27a, amount: 0.06 },
+      defocus: 0.6,
       rain: 0,
     });
     root.add(room(bin, surfaces, windowView.material, environment), furnishRoom(bin));
@@ -501,13 +540,14 @@ const night: Pattern = {
       floorSpread: 0.24,
       floorGapHex: 0x2e2117,
       seed: 903,
+      glassSheen: 0.2,
     };
     const windowView = outlook(bin, VIEWS.night, {
       ...pane,
-      intensity: 0.6,
-      saturation: 0.75,
-      haze: { hex: 0x1d2740, amount: 0.25 },
-      defocus: 1.9,
+      intensity: 1.0,
+      saturation: 0.9,
+      haze: { hex: 0x1d2740, amount: 0.05 },
+      defocus: 0.7,
       rain: 0,
     });
     root.add(room(bin, surfaces, windowView.material, environment), furnishRoom(bin));
@@ -540,7 +580,7 @@ const night: Pattern = {
     // spread — so what was on the wall was not a lamp but a hole in the image,
     // and the whole left of frame lost its texture to it.
     const bulb = new THREE.PointLight(0xffb066, 1.6, 2.8, 2);
-    bulb.position.set(-1.4, 1.33, ROOM.backZ + 0.134);
+    bulb.position.set(-0.98, 1.33, ROOM.backZ + 0.134);
     root.add(bulb);
 
     // The city, coming back through the glass. Cool, weak, and from behind —
@@ -595,13 +635,16 @@ const morning: Pattern = {
       floorSpread: 0.14,
       floorGapHex: 0x7d6749,
       seed: 640,
+      glassSheen: 0.6,
     };
     const windowView = outlook(bin, VIEWS.morning, {
       ...pane,
-      intensity: 1.05,
+      // Daylight outside outranks a lit wall inside; at 1.05 the pane sat below
+      // the plaster beside it and read as a print hung in the opening.
+      intensity: 1.5,
       saturation: 0.85,
-      haze: { hex: 0xe4edf4, amount: 0.3 },
-      defocus: 1.6,
+      haze: { hex: 0xe4edf4, amount: 0.08 },
+      defocus: 0.6,
       rain: 0,
     });
     root.add(room(bin, surfaces, windowView.material, environment), furnishRoom(bin));
@@ -679,13 +722,14 @@ const rainy: Pattern = {
       floorSpread: 0.2,
       floorGapHex: 0x2f231c,
       seed: 2088,
+      glassSheen: 0.5,
     };
     const windowView = outlook(bin, VIEWS.rain, {
       ...pane,
       intensity: 1.25,
       saturation: 0.6,
-      haze: { hex: 0x9aa3ab, amount: 0.3 },
-      defocus: 0.9,
+      haze: { hex: 0x9aa3ab, amount: 0.15 },
+      defocus: 0.4,
       rain: 1,
     });
     root.add(room(bin, surfaces, windowView.material, environment), furnishRoom(bin));
@@ -708,7 +752,7 @@ const rainy: Pattern = {
     // The one warm thing in the frame, and the reason this pattern works. Take
     // it out and the room is correctly lit and completely dead.
     const bulb = new THREE.PointLight(0xffab5c, 1.85, 3.0, 2);
-    bulb.position.set(-1.4, 1.33, ROOM.backZ + 0.134);
+    bulb.position.set(-0.98, 1.33, ROOM.backZ + 0.134);
     root.add(bulb);
 
     const fill = new THREE.DirectionalLight(0xdfe8f2, 0.3);

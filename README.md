@@ -127,6 +127,6 @@ The constants in `src/engine` were arrived at by watching two real avatars, and 
 
 Nothing under `public/models/` is covered by it. The avatars are purchased commercial models under their authors' own terms: a checkout provides the runtime, not the characters it was built against.
 
-The wall, floor, fabric, shelf and rug textures in `public/textures/` are CC0 1.0, from ambientCG (`WoodFloor001`, `Fabric019`, `Fabric036`, `Plaster001`, `Wood095`, `Carpet016`). The views through the window (`view-*.jpg`) are crops of CC0 1.0 panoramas from Poly Haven (`sunset_jhbcentral`, `shanghai_bund`, `hotel_rooftop_balcony`, `urban_street_01`).
+The floor, fabric and shelf textures in `public/textures/`, and the relief under the wallpaper, are CC0 1.0, from ambientCG (`WoodFloor051`, `Fabric019`, `Fabric036`, `Plaster001`, `Wood095`). The wallpaper (`wallpaper-sprig-base.jpg`), the rug (`rug-braided-*.jpg`) and the views through the window (`view-*.jpg`) are generated images: one neighbourhood rendered once and re-lit for dusk, night and rain, so the room looks out on the same place at every hour.
 
-The framed prints use generated artwork inside Poly Haven’s CC0 [Standing Picture Frame 02](https://polyhaven.com/a/standing_picture_frame_02).
+The framed prints are generated artwork inside Poly Haven’s CC0 [Hanging Picture Frame 01](https://polyhaven.com/a/hanging_picture_frame_01) and [02](https://polyhaven.com/a/hanging_picture_frame_02).

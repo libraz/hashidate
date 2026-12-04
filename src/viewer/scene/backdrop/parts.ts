@@ -255,6 +255,98 @@ export function casement(m: CasementMaterials): THREE.Group {
   return group;
 }
 
+// --- fittings ----------------------------------------------------------------
+
+export interface DoorMaterials {
+  leaf: THREE.Material;
+  frame: THREE.Material;
+  handle: THREE.Material;
+}
+
+/**
+ * A panelled door in its architrave, facing +Z with its foot at y = 0.
+ *
+ * Shut, and never opened. A room with no way in reads as a set, and the side
+ * wall is otherwise a blank plane whenever the camera turns toward it. The leaf
+ * stands 20 mm proud so the skirting behind it does not show across its foot.
+ */
+export function door(m: DoorMaterials): THREE.Group {
+  const group = new THREE.Group();
+  const width = 0.82;
+  const height = 2.0;
+  const casing = 0.07;
+
+  const leaf = slab(width, height, 0.02, m.leaf, 3);
+  leaf.position.set(0, height / 2, 0.01);
+  group.add(leaf);
+  // Two raised panels, the upper the taller, as a domestic door is divided.
+  for (const [h, y] of [
+    [1.02, 1.36],
+    [0.56, 0.44],
+  ] as const) {
+    const panel = slab(width - 0.24, h, 0.008, m.leaf, 3);
+    panel.position.set(0, y, 0.024);
+    group.add(panel);
+  }
+
+  for (const side of [-1, 1]) {
+    const jamb = slab(casing, height + casing, 0.03, m.frame, 4);
+    jamb.position.set(side * (width / 2 + casing / 2), (height + casing) / 2, 0.015);
+    group.add(jamb);
+  }
+  const head = slab(width, casing, 0.03, m.frame, 4);
+  head.position.set(0, height + casing / 2, 0.015);
+  group.add(head);
+
+  // A lever on a round rose, pointing back toward the hinges.
+  const latchX = width / 2 - 0.07;
+  const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 24), m.handle);
+  rose.rotation.x = Math.PI / 2;
+  rose.position.set(latchX, 1.0, 0.024);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.04, 12), m.handle);
+  neck.rotation.x = Math.PI / 2;
+  neck.position.set(latchX, 1.0, 0.046);
+  const lever = slab(0.115, 0.018, 0.014, m.handle, 5);
+  lever.position.set(latchX - 0.048, 1.0, 0.064);
+  for (const part of [rose, neck]) part.castShadow = true;
+  group.add(rose, neck, lever);
+
+  return group;
+}
+
+/**
+ * A light switch or a twin socket, facing +Z and centred on its own origin.
+ *
+ * Neither is ever looked at. They are what a wall has at hand height and at
+ * skirting height, and a wall with nothing on it at either reads as a backdrop.
+ */
+export function wallPlate(
+  plateMaterial: THREE.Material,
+  slotMaterial: THREE.Material,
+  kind: 'switch' | 'socket',
+): THREE.Group {
+  const group = new THREE.Group();
+  const face = slab(0.07, 0.12, 0.008, plateMaterial, 3);
+  face.position.z = 0.004;
+  group.add(face);
+  if (kind === 'switch') {
+    const rocker = slab(0.034, 0.056, 0.006, plateMaterial, 2);
+    rocker.position.z = 0.01;
+    rocker.rotation.x = 0.06;
+    group.add(rocker);
+    return group;
+  }
+  for (const y of [-0.024, 0.024]) {
+    for (const x of [-0.008, 0.008]) {
+      const slot = slab(0.004, 0.014, 0.002, slotMaterial, 0);
+      slot.position.set(x, y, 0.0085);
+      slot.castShadow = false;
+      group.add(slot);
+    }
+  }
+  return group;
+}
+
 // --- cloth -------------------------------------------------------------------
 
 /**
@@ -485,7 +577,6 @@ export function lamp(shadeMaterial: THREE.Material, bulbMaterial: THREE.Material
 
   const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.34, 10), shadeMaterial);
   arm.position.set(0, 0.18, 0);
-  arm.rotation.z = 0.22;
   arm.castShadow = true;
   group.add(arm);
 
@@ -493,15 +584,16 @@ export function lamp(shadeMaterial: THREE.Material, bulbMaterial: THREE.Material
     new THREE.CylinderGeometry(0.055, 0.105, 0.11, 22, 1, true),
     shadeMaterial,
   );
-  shade.position.set(-0.075, 0.36, 0.02);
-  shade.rotation.set(0.5, 0, 0.38);
+  // Upright: tilted toward the room, the open cone showed the camera its
+  // culled inside and read as a broken polygon.
+  shade.position.set(0, 0.36, 0);
   shade.castShadow = true;
   group.add(shade);
 
   const bulb = new THREE.Mesh(new THREE.CircleGeometry(0.095, 20), bulbMaterial);
   bulb.position.copy(shade.position);
   bulb.position.y -= 0.038;
-  bulb.rotation.set(-Math.PI / 2 + 0.5, 0, 0.38);
+  bulb.rotation.x = -Math.PI / 2;
   group.add(bulb);
 
   return group;
@@ -653,10 +745,10 @@ export function garland(
 }
 
 /**
- * An oval rug. Floor-only, so it is seen at full framing and nowhere else.
+ * A round or oval rug. Floor-only, so it is seen at full framing and nowhere else.
  *
- * Oval rather than rectangular: the room is all right angles already, and a
- * round edge under the feet is what makes the floor read as somebody's.
+ * Not rectangular: the room is all right angles already, and a round edge
+ * under the feet is what makes the floor read as somebody's.
  */
 export function rug(material: THREE.Material, opts: { width: number; depth: number }): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.014, 72), material);

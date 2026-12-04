@@ -185,18 +185,18 @@ export function bedroomDetails(bin: TextureBin): THREE.Group {
     width: Math.PI * 0.16 * 0.68,
     height: 0.11 * 0.68,
   });
+  lampShade.side = THREE.DoubleSide;
   const brass = new THREE.MeshStandardMaterial({
     color: 0xc5a16c,
     metalness: 0.72,
     roughness: 0.34,
   });
 
-  // A narrow ledge in the unused left wall area. Its exact position keeps the
-  // avatar's head clear while giving the imported poster pair a low visual
-  // anchor beneath it.
+  // A narrow ledge between the headboard and the strip behind the avatar's
+  // head, giving the imported poster pair a low visual anchor beneath it.
   const wallShelf = new THREE.Group();
   wallShelf.name = 'wall-shelf';
-  wallShelf.position.set(-1.15, 1.1, ROOM.backZ + 0.11);
+  wallShelf.position.set(-0.73, 1.1, ROOM.backZ + 0.11);
   const shelfBoard = slab(0.65, 0.026, 0.2, shelfWood, 4);
   wallShelf.add(shelfBoard);
   for (const side of [-1, 1]) {
@@ -277,8 +277,8 @@ export function bedroomDetails(bin: TextureBin): THREE.Group {
   lampBaseRing.rotation.x = Math.PI / 2;
   lampFixture.add(lampBaseRing);
   const lampCollar = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.0035, 8, 20), brass);
-  lampCollar.position.set(-0.075, 0.36, 0.02);
-  lampCollar.rotation.set(0.5, 0, 0.38);
+  lampCollar.position.y = 0.413;
+  lampCollar.rotation.x = Math.PI / 2;
   lampFixture.add(lampCollar);
   wallShelf.add(lampFixture);
   return root;
