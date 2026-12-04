@@ -129,7 +129,9 @@ export async function startControl(port: number): Promise<Proc> {
 
 /** The dev server, once it answers; `control` is the port its pages talk to. */
 export async function startVite(port: number, control: number): Promise<Proc> {
-  const proc = start('vite', ['--port', String(port), '--strictPort'], {
+  // `--bypass-lock`: vite refuses a second dev server for one project, and these
+  // tools exist to run beside a `make dev` that is already up.
+  const proc = start('vite', ['--port', String(port), '--strictPort', '--bypass-lock'], {
     HASHIDATE_CONTROL_PORT: String(control),
   });
   try {
