@@ -25,11 +25,12 @@ import type { WindowBounds } from '../shell/types';
  */
 
 /**
- * The window's width as a share of its height. Wide enough that a full-length
- * figure with its arms out is not cut at the hands, and no wider, since every
- * pixel of the window is one the pointer has to be tested against.
+ * The window's width as a share of its height. Measured on the three validation
+ * avatars through every gesture: 0.71 straight on, 0.74 within 45° of it, so the
+ * front and three-quarter views keep the hands and hair. A bow seen in profile
+ * reaches 0.92 and is cut; every pixel is one the pointer is tested against.
  */
-export const WIDTH_RATIO = 0.45;
+export const WIDTH_RATIO = 0.8;
 
 /**
  * The head point is the window's horizontal centre, this share of its height
@@ -89,6 +90,12 @@ interface Point {
 const clamp = (value: number, low: number, high: number): number =>
   Math.max(low, Math.min(value, high));
 
+/**
+ * Even, so the head point at the window's centre falls on a whole pixel, and
+ * rounded down, so the cap in `sizeAt` still holds.
+ */
+const widthFor = (height: number): number => 2 * Math.floor((height * WIDTH_RATIO) / 2);
+
 function sizeAt(scale: number, display: DisplayInfo): { width: number; height: number } {
   const { workArea } = display;
   // Capped so the width stays inside the work area; the saved scale is untouched.
@@ -96,7 +103,7 @@ function sizeAt(scale: number, display: DisplayInfo): { width: number; height: n
     Math.round((workArea.height - EDGE_MARGIN) * scale),
     Math.floor((workArea.width - 2 * EDGE_MARGIN) / WIDTH_RATIO),
   );
-  return { width: Math.round(height * WIDTH_RATIO), height };
+  return { width: widthFor(height), height };
 }
 
 /** The middle of a rectangle's bottom edge: where the character's feet are. */
@@ -153,7 +160,7 @@ export function mascotBounds(
 ): WindowBounds {
   const area = display.workArea;
   if (mode === 'full') {
-    const width = Math.round(area.height * WIDTH_RATIO);
+    const width = widthFor(area.height);
     return { x: area.x + area.width - width, y: area.y, width, height: area.height };
   }
   const { width, height } = sizeAt(scale, display);

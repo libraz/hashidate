@@ -119,17 +119,24 @@ function savedFor(which: SavedCase, { target }: Desk): MascotSaved | undefined {
 // --- the rule, as stated ------------------------------------------------------
 
 const EDGE = 16;
-const RATIO = 0.45;
+const RATIO = 0.8;
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
+/** Even, so the head point at the window's centre is a whole pixel; rounded down, under the cap. */
+const widthOf = (height: number) => 2 * Math.floor((height * RATIO) / 2);
+
 function sized(area: DisplayBounds, scale: number): { width: number; height: number } {
-  const height = Math.round((area.height - EDGE) * scale);
-  return { width: Math.round(height * RATIO), height };
+  // Capped so the width stays inside the work area.
+  const height = Math.min(
+    Math.round((area.height - EDGE) * scale),
+    Math.floor((area.width - 2 * EDGE) / RATIO),
+  );
+  return { width: widthOf(height), height };
 }
 
 function ruleFull(area: DisplayBounds): WindowBounds {
-  const width = Math.round(area.height * RATIO);
+  const width = widthOf(area.height);
   return { x: area.x + area.width - width, y: area.y, width, height: area.height };
 }
 
@@ -282,14 +289,14 @@ describe('the rectangle of each mode, in figures', () => {
   const screen = desk('internal', 'bottom').target;
 
   it('fills the height against the right edge, with no margin', () => {
-    expect(mascotBounds('full', 0.5, screen)).toEqual({ x: 1113, y: 25, width: 399, height: 887 });
+    expect(mascotBounds('full', 0.5, screen)).toEqual({ x: 804, y: 25, width: 708, height: 887 });
   });
 
   it('stands 16 px in from the bottom and the right', () => {
     expect(mascotBounds('bottom-right', 0.5, screen)).toEqual({
-      x: 1300,
+      x: 1148,
       y: 460,
-      width: 196,
+      width: 348,
       height: 436,
     });
   });
@@ -298,31 +305,31 @@ describe('the rectangle of each mode, in figures', () => {
     expect(mascotBounds('bottom-left', 0.25, screen)).toEqual({
       x: 16,
       y: 678,
-      width: 98,
+      width: 174,
       height: 218,
     });
   });
 
   it('puts the middle of its bottom edge on the saved point', () => {
     expect(mascotBounds('free', 0.5, screen, { x: 700, y: 800 })).toEqual({
-      x: 602,
+      x: 526,
       y: 364,
-      width: 196,
+      width: 348,
       height: 436,
     });
   });
 
   it('is moved only as far as its head needs to stay on the work area', () => {
     expect(mascotBounds('free', 0.5, screen, { x: 5000, y: 5000 })).toEqual({
-      x: 1414,
+      x: 1338,
       y: 877,
-      width: 196,
+      width: 348,
       height: 436,
     });
     expect(mascotBounds('free', 0.5, screen, { x: -5000, y: -5000 })).toEqual({
-      x: -98,
+      x: -174,
       y: -9,
-      width: 196,
+      width: 348,
       height: 436,
     });
   });
@@ -331,7 +338,7 @@ describe('the rectangle of each mode, in figures', () => {
     // The feet hang 288 px below the work area's bottom edge; the head, 35 px below the top, is on it.
     const saved = { x: 700, y: 1200 };
     const placed = mascotBounds('free', 0.5, screen, saved);
-    expect(placed).toEqual({ x: 602, y: 764, width: 196, height: 436 });
+    expect(placed).toEqual({ x: 526, y: 764, width: 348, height: 436 });
     expect(placed.y + placed.height).toBeGreaterThan(screen.workArea.y + screen.workArea.height);
     const state: MascotState = { mode: 'bottom-right', scale: 0.5, muted: false };
     const dropped = nextMascotState(state, { type: 'move', bounds: placed }, [screen]);
@@ -346,10 +353,10 @@ describe('the rectangle of each mode, in figures', () => {
     expect(next.saved).toEqual({ x: 1512, y: 427, display: keyOf(screen) });
   });
 
-  it('is 0.45 as wide as it is tall at every size', () => {
+  it('is 0.8 as wide as it is tall at every size', () => {
     for (let step = 5; step <= 20; step += 1) {
       const { width, height } = mascotBounds('bottom-right', step / 20, screen);
-      expect(width).toBe(Math.round(height * 0.45));
+      expect(width).toBe(2 * Math.floor((height * 0.8) / 2));
     }
   });
 
@@ -531,9 +538,9 @@ describe('each transition, in figures', () => {
   });
 
   it('saves the middle of the bottom edge where the drag ended', () => {
-    const bounds = { x: 600, y: 300, width: 196, height: 436 };
+    const bounds = { x: 600, y: 300, width: 348, height: 436 };
     const next = nextMascotState(at('bottom-right', 0.5), { type: 'move', bounds }, displays);
-    expect(next.saved).toEqual({ x: 698, y: 736, display: keyOf(target) });
+    expect(next.saved).toEqual({ x: 774, y: 736, display: keyOf(target) });
     expect(placeMascot(next, displays)).toEqual(bounds);
   });
 
@@ -568,11 +575,11 @@ describe('each transition, in figures', () => {
     const internal = two.displays[0] as DisplayInfo;
     const saved = { x: 700, y: 800, display: keyOf(internal) };
     const from = placeMascot(at('free', 0.5, saved), two.displays);
-    // (982 − 24 − 16) × 0.5 on the built-in display, 212 wide.
-    expect(from).toMatchObject({ width: 212, height: 471 });
+    // (982 − 24 − 16) × 0.5 on the built-in display, 376 wide.
+    expect(from).toMatchObject({ width: 376, height: 471 });
     const bounds = { x: 2300, y: 500, width: from.width, height: from.height };
     const next = nextMascotState(at('free', 0.5), { type: 'move', bounds }, two.displays);
-    expect(next.saved).toEqual({ x: 2406, y: 971, display: keyOf(two.target) });
+    expect(next.saved).toEqual({ x: 2488, y: 971, display: keyOf(two.target) });
     const placed = placeMascot(next, two.displays);
     expect(footOf(placed).y).toBe(971);
     expect(placed.height).toBe(700);
@@ -822,9 +829,9 @@ describe('a window taller than the work area', () => {
 
   it('keeps its top at the work area top in a corner', () => {
     expect(mascotBounds('bottom-right', 2, target)).toEqual({
-      x: 1512 - 16 - 784,
+      x: 1512 - 16 - 1392,
       y: 25,
-      width: 784,
+      width: 1392,
       height: 1742,
     });
     expect(mascotBounds('bottom-left', 1.5, target).y).toBe(area.y);
@@ -833,7 +840,7 @@ describe('a window taller than the work area', () => {
   it('rises above the work area in the open so that its head is on it', () => {
     const free = mascotBounds('free', 2, target, { x: 700, y: 400 });
     expect(free.y).toBe(-114);
-    expect(free.x).toBe(700 - 392);
+    expect(free.x).toBe(700 - 696);
   });
 
   it('stays where it was dropped when dragged down while its head is on the work area', () => {
@@ -857,7 +864,7 @@ describe('a window taller than the work area', () => {
     );
     const placed = mascotBounds('bottom-right', 2, portrait);
     expect(placed.width).toBeLessThanOrEqual(1000 - 2 * 16);
-    expect(placed.height).toBe(Math.floor((1000 - 32) / 0.45));
+    expect(placed.height).toBe(Math.floor((1000 - 32) / 0.8));
     const state: MascotState = { mode: 'bottom-right', scale: 2, muted: false };
     expect(placeMascot(state, [portrait]).width).toBe(placed.width);
     expect(state.scale).toBe(2);
