@@ -25,7 +25,8 @@ function mount() {
   const skeleton = must(rig.meshes.get('Body'), 'Body').skeleton;
   skeleton.computeBoneTexture();
   const head = must(rig.bones.get('Head'), 'Head');
-  return { root: rig.root, graph, skeleton, head };
+  const hips = must(rig.bones.get('Hips'), 'Hips');
+  return { root: rig.root, graph, skeleton, head, hips };
 }
 
 const copy = (m: THREE.Matrix4) => Array.from(m.elements);
@@ -122,6 +123,54 @@ describe('SceneGraph#drawScope', () => {
     const refresh = vi.fn();
     graph.drawScope(refresh, () => root.updateMatrixWorld(true));
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the subtrees with nothing to draw for the scope only', () => {
+    const { root, graph, head, hips } = mount();
+    const scene = must(root.parent, 'scene');
+    const meshes = root.children.filter((c) => (c as THREE.Mesh).isMesh);
+    expect(meshes.length).toBeGreaterThan(0);
+    let inside: boolean[] = [];
+    graph.drawScope(vi.fn(), () => {
+      inside = [hips.visible, head.visible, root.visible, ...meshes.map((m) => m.visible)];
+    });
+    // Hips carries only bones: hidden as one subtree, its descendants left as they were.
+    expect(inside).toEqual([false, true, true, ...meshes.map(() => true)]);
+    expect([hips.visible, head.visible]).toEqual([true, true]);
+    // What three would draw inside the scope is what it draws outside it.
+    const drawn = (): THREE.Object3D[] => {
+      const out: THREE.Object3D[] = [];
+      scene.traverseVisible((o) => {
+        if ((o as THREE.Mesh).isMesh) out.push(o);
+      });
+      return out;
+    };
+    let during: THREE.Object3D[] = [];
+    graph.drawScope(vi.fn(), () => {
+      during = drawn();
+    });
+    expect(during).toEqual(drawn());
+  });
+
+  it('keeps a node hidden by its owner hidden, and re-reads the tree after a leaf is added', () => {
+    const { graph, head, hips } = mount();
+    hips.visible = false;
+    graph.drawScope(vi.fn(), () => {});
+    expect(hips.visible).toBe(false);
+    hips.visible = true;
+
+    const hat = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+    head.add(hat);
+    let seen: boolean[] = [];
+    graph.drawScope(vi.fn(), () => {
+      seen = [hips.visible, head.visible, hat.visible];
+    });
+    expect(seen).toEqual([true, true, true]);
+    head.remove(hat);
+    graph.drawScope(vi.fn(), () => {
+      seen = [hips.visible];
+    });
+    expect(seen).toEqual([false]);
   });
 
   it('does not nest', () => {

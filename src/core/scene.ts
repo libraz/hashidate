@@ -197,6 +197,43 @@ function writeTrs(at: number, node: THREE.Object3D): void {
   f64.set(node.matrixWorld.elements, at + RECORD_MATRIX_WORLD);
 }
 
+/** Whether three's render traversal acts on `node` itself rather than only passing through it. */
+function rendered(node: THREE.Object3D): boolean {
+  const n = node as THREE.Object3D & {
+    isMesh?: boolean;
+    isLine?: boolean;
+    isPoints?: boolean;
+    isSprite?: boolean;
+    isLight?: boolean;
+    isLOD?: boolean;
+  };
+  return (
+    n.isMesh === true ||
+    n.isLine === true ||
+    n.isPoints === true ||
+    n.isSprite === true ||
+    n.isLight === true ||
+    n.isLOD === true
+  );
+}
+
+/** The topmost nodes under `root` whose subtrees contain nothing `rendered`. */
+function drawlessSubtrees(root: THREE.Object3D): THREE.Object3D[] {
+  const found: THREE.Object3D[] = [];
+  const draws = (node: THREE.Object3D): boolean => {
+    let any = rendered(node);
+    const empty: THREE.Object3D[] = [];
+    for (const child of node.children) {
+      if (draws(child)) any = true;
+      else empty.push(child);
+    }
+    if (any) found.push(...empty);
+    return any;
+  };
+  draws(root);
+  return found;
+}
+
 function flagsOf(node: THREE.Object3D): number {
   return (
     (node.matrixAutoUpdate ? FLAG_MATRIX_AUTO_UPDATE : 0) |
@@ -248,6 +285,10 @@ export class SceneGraph {
   #refreshed = false;
   /** Per skeleton, 1 once it has updated in the open draw scope. */
   readonly #drawn: Uint8Array;
+  /** The topmost subtrees with nothing in them three draws; null once a leaf change makes it stale. */
+  #drawless: THREE.Object3D[] | null = null;
+  /** The drawless nodes the open draw scope hid, to show again when it closes. */
+  readonly #hidden: THREE.Object3D[] = [];
 
   /**
    * The graph for `root`, created on the first call. That call fixes the hierarchy: from then on
@@ -405,6 +446,11 @@ export class SceneGraph {
    * must be forced and runs `refresh` in place of the core's pass; later unforced ones do nothing
    * and a second forced one throws. Each skeleton's `update` runs once. Every other node's updates
    * pass through. Scopes do not nest.
+   *
+   * Subtrees holding nothing three draws, which on a rigged model is most of the bones, are hidden
+   * for the scope and shown again after it: every render traversal (scene, shadow map, depth
+   * passes) would otherwise walk them to find nothing. Matrix updates ignore `visible`, so the
+   * draw is unchanged; outside a scope the flag is never touched.
    */
   drawScope(refresh: () => void, fn: () => void): void {
     if (this.#drawing) throw new Error('SceneGraph: drawScope does not nest');
@@ -412,9 +458,18 @@ export class SceneGraph {
     this.#refresh = refresh;
     this.#refreshed = false;
     this.#drawn.fill(0);
+    const hidden = this.#hidden;
+    this.#drawless ??= drawlessSubtrees(this.root);
+    for (const node of this.#drawless) {
+      if (!node.visible) continue;
+      node.visible = false;
+      hidden.push(node);
+    }
     try {
       fn();
     } finally {
+      for (const node of hidden) node.visible = true;
+      hidden.length = 0;
       this.#drawing = false;
       this.#refresh = null;
     }
@@ -591,6 +646,7 @@ export class SceneGraph {
   }
 
   #notePlain(node: THREE.Object3D, i: number): void {
+    this.#drawless = null;
     const has = node.children.some((child) => !bindingOf(child));
     if (has === this.#plainParents.has(i)) return;
     if (has) this.#plainParents.add(i);
