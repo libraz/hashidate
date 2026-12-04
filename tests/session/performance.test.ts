@@ -33,7 +33,7 @@ describe('performances', () => {
   });
 
   it('puts back the lids and the gaze it took', () => {
-    const { session, director, step } = build();
+    const { session, director, step, runUntil } = build();
     session.lookAt(0.8);
     session.perform('doze');
     step(120);
@@ -41,7 +41,8 @@ describe('performances', () => {
     expect(director.body.lookAt).toBe(0);
     session.perform(null);
     step(180);
-    expect(director.blink).toBeLessThan(0.9);
+    // A natural blink may be in flight on this frame; a held droop would outlast the budget.
+    runUntil(() => director.blink < 0.9, 0.5);
     expect(director.body.lookAt).toBe(0.8);
   });
 
@@ -99,14 +100,15 @@ describe('performances', () => {
   });
 
   it('is cleared by resetExpression, lids and all', () => {
-    const { session, director, step } = build();
+    const { session, director, step, runUntil } = build();
     session.perform('doze');
     step(120);
     expect(director.blink).toBeGreaterThan(0.9);
     session.resetExpression();
     step(120);
     expect(session.state().performance).toBeNull();
-    expect(director.blink).toBeLessThan(0.9);
+    // A natural blink may be in flight on this frame; a held droop would outlast the budget.
+    runUntil(() => director.blink < 0.9, 0.5);
   });
 });
 
